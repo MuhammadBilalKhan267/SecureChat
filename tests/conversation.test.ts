@@ -24,14 +24,12 @@ function fixture(mode: Chat["mode"]) {
       view: () => view(state, profile, chat),
       act: (cmd: Command) => act(state, profile, chat, cmd, now),
       take: () =>
-        state.outbox
-          .splice(0)
-          .map((wire) => ({
-            id: crypto.randomUUID(),
-            author: label,
-            label,
-            wire,
-          })),
+        state.outbox.splice(0).map((wire) => ({
+          id: crypto.randomUUID(),
+          author: label,
+          label,
+          wire,
+        })),
       async deliver(rows: Row[]) {
         const messages = assemble(rows);
         assert.ok(messages.length > 0);
