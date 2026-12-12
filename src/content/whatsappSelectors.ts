@@ -11,6 +11,10 @@ export const selectors = {
     '[data-testid="conversation-info-header-chat-title"], span[title][dir="auto"], span[title]',
   footer: "footer",
   composer: '[contenteditable="true"][role="textbox"]',
+  lexical: '[data-lexical-editor="true"]',
+  embeddedDraft: 'img, video, [contenteditable="false"]',
+  unavailable:
+    ':disabled, [aria-disabled="true"], [aria-hidden="true"], [inert]',
   send: '[data-icon="send"], [data-icon="wds-ic-send-filled"], [data-testid="send"], [data-testid="compose-btn-send"], button[aria-label="Send" i], button[aria-label="Send message" i]',
   button: 'button, [role="button"]',
   row: "[data-id]",

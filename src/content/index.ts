@@ -24,7 +24,7 @@ function mount(route: Route) {
   // trusted user input from reaching it, including during a send or a retry.
   function preventNativeInput(event: Event) {
     if (
-      mode !== "panel" ||
+      (mode !== "panel" && !busy) ||
       !event.isTrusted ||
       !(event.target instanceof Node) ||
       !route.footer.contains(event.target)

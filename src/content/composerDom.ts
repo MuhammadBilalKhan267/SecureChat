@@ -14,61 +14,122 @@ function current(route: Route) {
 }
 function editor(route: Route) {
   const fields = route.footer.querySelectorAll<HTMLElement>(s.composer);
-  if (fields.length !== 1) throw Error("Missing composer");
-  return fields[0]!;
+  return fields.length === 1 ? fields[0] : undefined;
 }
 function draft(node: HTMLElement) {
-  return (node.textContent ?? "").replaceAll("\u200b", "");
-}
-async function until(timeout: number, check: () => boolean) {
-  const end = performance.now() + timeout;
-  do {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  } while (performance.now() < end);
-  throw Error("No acknowledgment");
+  if (node.querySelector(s.embeddedDraft)) return null;
+  return node.textContent.replace(/[\u200b\ufeff]/g, "");
 }
 
-export async function deliver(route: Route, wire: string) {
+function sendButton(footer: HTMLElement) {
+  const buttons = new Set<HTMLElement>();
+  for (const match of footer.querySelectorAll(s.send)) {
+    const button = match.closest<HTMLElement>(s.button);
+    if (
+      button &&
+      footer.contains(button) &&
+      !button.closest(s.unavailable) &&
+      button.checkVisibility()
+    )
+      buttons.add(button);
+  }
+  return buttons.size === 1 ? [...buttons][0] : undefined;
+}
+
+function insert(target: HTMLElement, wire: string, paste: boolean) {
+  // Give Lexical the text through its own editor pipeline. This event never
+  // reads or replaces the system clipboard.
+  document.getSelection()?.collapse(target, 0);
+  if (paste) {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", wire);
+    target.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData,
+      }),
+    );
+  } else {
+    document.execCommand("insertText", false, wire);
+  }
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+export type DeliveryOutcome =
+  "confirmed" | "unconfirmed" | "blocked" | "editor" | "draft" | "button";
+
+export async function deliver(
+  route: Route,
+  wire: string,
+): Promise<DeliveryOutcome> {
   if (!/^SC1\.[A-Za-z0-9_.~+\/=-]+$/.test(wire) || wire.length > 44100)
     throw Error("Invalid frame");
-  const echoed = () =>
-    current(route).rows.some(
-      (row) => row.outgoing && wireText(row.element) === wire,
-    );
-  if (echoed()) return "confirmed";
-  const target = editor(current(route));
-  if (draft(target) === "") {
-    target.focus({ preventScroll: true });
-    if (editor(current(route)) !== target || draft(target) !== "")
-      throw Error("Composer changed");
-    try {
-      document.execCommand("insertText", false, wire);
-    } finally {
-      // Do not leave the native editor focused while waiting for React.
-      target.blur();
-    }
-  }
-  await until(1800, () => {
-    const next = current(route);
-    if (editor(next) !== target || draft(target) !== wire)
-      throw Error("Draft mismatch");
-    const buttons = new Set(
-      Array.from(next.footer.querySelectorAll(s.send), (node) =>
-        node.closest<HTMLElement>(s.button),
-      ),
-    );
-    if (buttons.size !== 1) return false;
-    const [send] = buttons;
-    if (!send || !next.footer.contains(send)) return false;
-    send.click();
-    return true;
-  });
+  const echoed = (next: Route) =>
+    next.rows
+      .slice(-160)
+      .reverse()
+      .some((row) => row.outgoing && wireText(row.element) === wire);
+  const deadline = performance.now() + 4500;
+  let nextInsert = 0;
+  let attempts = 0;
+  let focused: HTMLElement | undefined;
+  let stable: HTMLElement | undefined;
+  let blocked: DeliveryOutcome = "editor";
+  let clicked = false;
   try {
-    await until(5500, echoed);
-    return "confirmed";
+    // Reacquire the editor on every poll. A previous frame may have been
+    // echoed before its draft cleared, or React may replace the textbox.
+    while (performance.now() < deadline) {
+      const next = current(route);
+      if (echoed(next)) return "confirmed";
+      const target = editor(next);
+      const value = target && draft(target);
+      if (target && value === wire) {
+        const send = sendButton(next.footer);
+        if (stable === target && send) {
+          send.click();
+          clicked = true;
+          break;
+        }
+        stable = target;
+        blocked = "button";
+      } else {
+        stable = undefined;
+        blocked = target && value !== "" ? "draft" : "editor";
+        if (
+          target &&
+          value === "" &&
+          performance.now() >= nextInsert &&
+          attempts < 3
+        ) {
+          target.focus({ preventScroll: true });
+          focused = target;
+          if (
+            document.activeElement === target &&
+            editor(current(route)) === target &&
+            draft(target) === ""
+          ) {
+            insert(target, wire, attempts === 0 && target.matches(s.lexical));
+            nextInsert = performance.now() + 500 * ++attempts;
+          }
+        }
+      }
+      await tick();
+    }
+  } finally {
+    focused?.blur();
+  }
+  if (!clicked) return blocked;
+  const echoDeadline = performance.now() + 5500;
+  try {
+    do {
+      if (echoed(current(route))) return "confirmed";
+      await tick();
+    } while (performance.now() < echoDeadline);
   } catch {
     // A click can succeed even when the message is virtualized or collapsed.
-    return "unconfirmed";
   }
+  return "unconfirmed";
 }

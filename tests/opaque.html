@@ -83,7 +83,9 @@
       >
         <p><br /></p>
       </div>
-      <button aria-label="Send"><span data-icon="send">Send</span></button>
+      <button aria-label="Send" disabled>
+        <span data-icon="send">Send</span>
+      </button>
     </footer>
   </div>
   <script>
@@ -95,10 +97,26 @@
       initial.dataset.id = recent;
       initial.dataset.testid = "conv-msg-" + recent;
     }
-    const draft = document.querySelector("[contenteditable]");
+    let draft = document.querySelector("[contenteditable]");
+    const send = document.querySelector("footer button");
     // Lexical renders an empty paragraph without HTML indentation text nodes.
     draft.replaceChildren(draft.querySelector("p"));
-    document.querySelector("footer button").onclick = () => {
+    document.querySelector("footer").onpaste = (event) => {
+      if (event.target !== draft) return;
+      event.preventDefault();
+      const wire = event.clipboardData.getData("text/plain");
+      const next = draft.cloneNode(false);
+      draft.replaceWith(next);
+      draft = next;
+      setTimeout(() => {
+        next.textContent = wire;
+      }, 80);
+      setTimeout(() => {
+        send.disabled = false;
+      }, 240);
+    };
+    send.onclick = () => {
+      send.disabled = true;
       const row = initial.cloneNode(true);
       row.removeAttribute("relayed");
       row.dataset.id = crypto.randomUUID().replaceAll("-", "").toUpperCase();
@@ -106,7 +124,7 @@
       row.querySelector('[data-testid="selectable-text"]').textContent =
         draft.textContent;
       document.querySelector("#messages").append(row);
-      draft.replaceChildren();
+      setTimeout(() => draft.replaceChildren(), 180);
     };
   </script>
 </html>

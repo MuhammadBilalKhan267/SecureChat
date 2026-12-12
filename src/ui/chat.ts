@@ -184,7 +184,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
       (member ? "Member " + (member.index + 1) : "Former member")
     );
   }
-  function messages(m: View) {
+  function messages(m: View, status?: HTMLElement) {
     const bottom =
       timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 50;
     const top = timeline.scrollTop;
@@ -240,9 +240,9 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
       line.append(copy, time);
       timeline.append(line);
     }
-    main.append(timeline, composer());
+    main.append(timeline, status ?? composer());
     timeline.scrollTop = bottom ? timeline.scrollHeight : top;
-    updateInput();
+    if (!status) updateInput();
   }
   function requests(m: View, parent: HTMLElement) {
     for (const item of m.requests) {
@@ -451,26 +451,43 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         main.append(banner);
       }
       if (m.pending && !ask) {
-        const unconfirmed = screen.outcome !== "blocked";
-        center(
-          unconfirmed
-            ? m.setup
-              ? "Waiting for a reply"
-              : "Send unconfirmed"
-            : "Delivery paused",
-          unconfirmed
-            ? "SecureChat could not confirm the outgoing message. Check WhatsApp before retrying to avoid sending it twice."
-            : "Check the WhatsApp draft and connection. Your message is still queued.",
-          ...(m.setup
-            ? [button("Cancel setup", () => confirm({ type: "close" }))]
-            : []),
-          button(
-            "Retry",
-            () => execute({ type: "retry" }),
-            RotateCw,
-            "primary",
-          ),
+        const unconfirmed = screen.outcome === "unconfirmed";
+        const heading = unconfirmed
+          ? m.setup
+            ? "Waiting for a reply"
+            : "Send unconfirmed"
+          : "Delivery paused";
+        const explanation = {
+          unconfirmed: "Check WhatsApp before retrying to avoid sending twice.",
+          draft: "There's another draft in WhatsApp. Clear it before retrying.",
+          button:
+            "WhatsApp's Send button is unavailable. Check the conversation before retrying.",
+          editor:
+            "WhatsApp's message box is not ready. Reopen the conversation.",
+          blocked: "Check that the same WhatsApp conversation is still open.",
+          confirmed: "Your message is queued.",
+        }[screen.outcome];
+        const retry = button(
+          "Retry",
+          () => execute({ type: "retry" }),
+          RotateCw,
+          "primary",
         );
+        if (m.setup) {
+          center(
+            heading,
+            explanation,
+            button("Cancel setup", () => confirm({ type: "close" })),
+            retry,
+          );
+        } else {
+          const status = el("footer", "row");
+          status.setAttribute("role", "status");
+          const detail = el("div", "stretch");
+          detail.append(el("strong", "", heading), el("p", "", explanation));
+          status.append(detail, retry);
+          messages(m, status);
+        }
       } else if (ask) {
         const cmd = ask;
         center(

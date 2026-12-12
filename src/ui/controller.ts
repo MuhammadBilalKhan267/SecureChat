@@ -10,9 +10,9 @@ import {
 } from "../protocol/conversation.ts";
 import { assemble, type Row } from "../protocol/transport.ts";
 import { bindRows, transact } from "../storage/vault.ts";
+import type { DeliveryOutcome as Outcome } from "../content/composerDom.ts";
 
 export type Action = Command | { type: "retry" };
-type Outcome = "confirmed" | "blocked" | "unconfirmed";
 export type Screen = {
   model: View;
   error: string;
@@ -49,7 +49,7 @@ export function controller(
   }
   function send(wire: string) {
     return new Promise<Outcome>((resolve) => {
-      const timer = setTimeout(() => pending?.("unconfirmed"), 9000);
+      const timer = setTimeout(() => pending?.("unconfirmed"), 12000);
       pending = (ok) => {
         clearTimeout(timer);
         pending = undefined;
@@ -112,11 +112,13 @@ export function controller(
           }
         };
         // The DOM echo can arrive after the send timeout or after a reload.
-        // Only reconcile the exact queued bytes in order. Never replay on scan.
+        // Only an exact echo can release the next, unsent part. A scan with
+        // no progress must never resubmit a frame with an unknown outcome.
         if (state.outbox.length && sent.has(state.outbox[0]!)) {
           while (state.outbox.length && sent.has(state.outbox[0]!))
             state.outbox.shift();
           await persist();
+          if (!command) await flush();
         }
         if (command) {
           const actual = view(state, profile, chat);

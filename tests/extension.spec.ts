@@ -123,6 +123,8 @@ test("unpacked extension exchanges only ciphertext and recovers from a blocked c
   await answer.fill("Five works for me.");
   await answer.press("Enter");
   await expect(a.ui.getByText("Delivery paused")).toBeVisible();
+  await expect(a.ui.getByText(/another draft/)).toBeVisible();
+  await expect(a.ui.getByText("Should we meet at five?")).toBeVisible();
   await expect(a.page.locator("[contenteditable]")).toHaveText(
     "untouched draft",
   );
@@ -160,13 +162,40 @@ test("unpacked extension exchanges only ciphertext and recovers from a blocked c
   await expect(
     b.ui.getByRole("button", { name: "Remove photo" }),
   ).toBeVisible();
+  // Withhold the first photo echo past the ack timeout. Only that exact
+  // outgoing copy may release the remaining pieces, without another click.
+  await b.page.evaluate(() => {
+    document.querySelector("footer button")!.addEventListener(
+      "click",
+      () => {
+        const text = document.querySelector("#messages > :last-child span")!;
+        const wire = text.textContent!;
+        text.textContent = wire.slice(0, 100);
+        window.addEventListener(
+          "reveal",
+          () => {
+            text.textContent = wire;
+            const draft = document.querySelector("[contenteditable]")!;
+            draft.textContent = wire;
+            setTimeout(() => draft.replaceChildren(), 300);
+          },
+          { once: true },
+        );
+      },
+      { once: true },
+    );
+  });
   await b.ui.getByRole("button", { name: "Send encrypted message" }).click();
+  await expect(b.ui.getByText("Send unconfirmed")).toBeVisible();
+  await b.page.evaluate(() => window.dispatchEvent(new Event("reveal")));
+  await expect(b.ui.getByRole("textbox")).toBeVisible();
   await expect(b.ui.locator(".banner")).toHaveCount(0);
   await expect(b.ui.getByRole("button", { name: "Remove photo" })).toHaveCount(
     0,
   );
   const parts = await relay(b.page, a.page);
   expect(parts.length).toBeGreaterThan(1);
+  expect(new Set(parts).size).toBe(parts.length);
   expect(parts.join("")).not.toContain("private-name");
   const image = a.ui.getByRole("img", { name: "Shared photo" });
   await expect(image).toBeVisible();
