@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Offline transport</title>
+  <style>
+    body {
+      margin: 0;
+      font: 16px system-ui;
+    }
+    #main {
+      height: 100vh;
+      background: #eee;
+      display: flex;
+      flex-direction: column;
+    }
+    header,
+    footer {
+      background: white;
+      padding: 20px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+    header span {
+      font-weight: 600;
+    }
+    #messages {
+      flex: 1;
+      overflow: auto;
+      overflow-wrap: anywhere;
+    }
+    [contenteditable] {
+      padding: 12px;
+      border: 1px solid silver;
+      flex: 1;
+      max-height: 80px;
+      overflow: auto;
+    }
+    button {
+      padding: 8px;
+    }
+  </style>
+  <div id="main">
+    <header><span dir="auto" title="Pia Ahmed">Pia Ahmed</span></header>
+    <div id="messages">
+      <div data-id="false_12002@c.us_initial">
+        <span class="selectable-text">Ordinary message</span>
+      </div>
+    </div>
+    <footer>
+      <div contenteditable="true" role="textbox"></div>
+      <button><span data-icon="send">Send</span></button>
+    </footer>
+  </div>
+  <script>
+    localStorage.setItem("last-wid-md", JSON.stringify("12001:1@c.us"));
+    const draft = document.querySelector("[contenteditable]");
+    document.querySelector("button").onclick = () => {
+      if (!draft.textContent) return;
+      const row = document.createElement("div");
+      row.dataset.id = "true_12002@c.us_" + crypto.randomUUID();
+      const text = document.createElement("span");
+      text.className = "selectable-text";
+      text.textContent = draft.textContent;
+      row.append(text);
+      document.querySelector("#messages").append(row);
+      draft.replaceChildren();
+    };
+  </script>
+</html>

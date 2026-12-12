@@ -1,0 +1,214 @@
+import {
+  test,
+  expect,
+  chromium,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
+import path from "node:path";
+
+const extension = path.resolve("dist");
+const contexts: BrowserContext[] = [];
+async function launch(group = false) {
+  const browser = await chromium.launchPersistentContext("", {
+    channel: "chromium",
+    headless: true,
+    args: [
+      "--disable-extensions-except=" + extension,
+      "--load-extension=" + extension,
+      "--disable-background-networking",
+      "--disable-sync",
+      "--no-first-run",
+    ],
+  });
+  contexts.push(browser);
+  await browser.route("**/*", async (route) => {
+    if (route.request().url().startsWith("chrome-extension://"))
+      return route.continue();
+    if (route.request().url() === "https://web.whatsapp.com/") {
+      const { readFile } = await import("node:fs/promises");
+      const fixture = await readFile("tests/whatsapp.html", "utf8");
+      return route.fulfill({
+        body: group
+          ? fixture
+              .replaceAll("12002@c.us", "123-456@g.us")
+              .replaceAll("Pia Ahmed", "Design team")
+          : fixture,
+        contentType: "text/html",
+      });
+    }
+    return route.abort();
+  });
+  const page = await browser.newPage();
+  await page.goto("https://web.whatsapp.com/");
+  const ui = page.frameLocator("iframe");
+  return { ui, page, browser };
+}
+
+test.afterEach(async () => {
+  for (const context of contexts.splice(0)) await context.close();
+});
+
+async function relay(from: Page, to: Page, peer?: string) {
+  const rows = await from
+    .locator('[data-id^="true_"]:not([relayed])')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => {
+        node.setAttribute("relayed", "");
+        return node.textContent!;
+      }),
+    );
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.every((text) => text.startsWith("SC1."))).toBeTruthy();
+  await to.evaluate(
+    ({ wires, peer }) => {
+      for (const wire of wires) {
+        const row = document.createElement("div");
+        row.dataset.id = peer
+          ? "false_123-456@g.us_" + crypto.randomUUID() + "_" + peer + "@lid"
+          : "false_12002@c.us_" + crypto.randomUUID();
+        if (peer)
+          row.dataset.prePlainText =
+            "[12:35] " + (peer === "991" ? "Pia Ahmed" : "Ravi Lee") + ": ";
+        const text = document.createElement("span");
+        text.className = "selectable-text";
+        text.textContent = wire;
+        row.append(text);
+        document.querySelector("#messages")!.append(row);
+      }
+    },
+    { wires: rows, peer },
+  );
+  return rows;
+}
+
+test("unpacked extension exchanges only ciphertext and recovers from a blocked composer", async ({}, info) => {
+  const a = await launch(),
+    b = await launch();
+  const start = a.ui.getByRole("button", { name: "Start secure chat" });
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect(a.ui.getByText("Invitation sent")).toBeVisible();
+  await relay(a.page, b.page);
+  await expect(b.ui.getByText("Secure chat invitation")).toBeVisible();
+  await b.page.screenshot({ path: info.outputPath("invitation.png") });
+  await b.ui.getByRole("button", { name: "Accept" }).click();
+  await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
+  await relay(b.page, a.page);
+  await expect(a.ui.getByText("Secure chat started")).toBeVisible();
+  await relay(a.page, b.page);
+  const input = b.ui.getByRole("textbox");
+  await input.fill("Should we meet at five?");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(b.page.locator("body")).not.toContainText("meet at five");
+  await relay(b.page, a.page);
+  await expect(a.ui.getByText("Should we meet at five?")).toBeVisible();
+  await a.page
+    .locator("[contenteditable]")
+    .evaluate((node) => (node.textContent = "untouched draft"));
+  const answer = a.ui.getByRole("textbox");
+  await answer.fill("Five works for me.");
+  await answer.press("Enter");
+  await expect(a.ui.getByText("Delivery paused")).toBeVisible();
+  await expect(a.page.locator("[contenteditable]")).toHaveText(
+    "untouched draft",
+  );
+  await a.page
+    .locator("[contenteditable]")
+    .evaluate((node) => node.replaceChildren());
+  await a.ui.getByRole("button", { name: "Retry" }).click();
+  await expect(answer).toBeVisible();
+  expect(await relay(a.page, b.page)).toHaveLength(1);
+  await expect(b.ui.getByText("Five works for me.")).toBeVisible();
+  const picker = b.page.waitForEvent("filechooser");
+  await b.ui.getByRole("button", { name: "Attach photo" }).click();
+  const png = await b.page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 520;
+    c.height = 260;
+    const ctx = c.getContext("2d")!;
+    const image = ctx.createImageData(c.width, c.height);
+    for (let i = 0; i < image.data.length; i += 4) {
+      image.data[i] = i % 251;
+      image.data[i + 1] = i % 198;
+      image.data[i + 2] = 127;
+      image.data[i + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    return c.toDataURL().split(",")[1]!;
+  });
+  await (
+    await picker
+  ).setFiles({
+    name: "private-name.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png, "base64"),
+  });
+  await expect(
+    b.ui.getByRole("button", { name: "Remove photo" }),
+  ).toBeVisible();
+  await b.ui.getByRole("button", { name: "Send encrypted message" }).click();
+  await expect(b.ui.locator(".banner")).toHaveCount(0);
+  await expect(b.ui.getByRole("button", { name: "Remove photo" })).toHaveCount(
+    0,
+  );
+  const parts = await relay(b.page, a.page);
+  expect(parts.length).toBeGreaterThan(1);
+  expect(parts.join("")).not.toContain("private-name");
+  const image = a.ui.getByRole("img", { name: "Shared photo" });
+  await expect(image).toBeVisible();
+  await expect
+    .poll(() =>
+      image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
+    )
+    .toBe(520);
+  await a.page.screenshot({ path: info.outputPath("chat.png") });
+  await a.page.setViewportSize({ width: 350, height: 600 });
+  await a.page.screenshot({ path: info.outputPath("compact.png") });
+  await a.page.reload();
+  await expect(a.ui.getByText("Five works for me.")).toBeVisible();
+  await a.ui.getByRole("button", { name: "Settings" }).click();
+  await expect
+    .poll(() =>
+      a.browser.pages().some((page) => page.url().endsWith("/settings.html")),
+    )
+    .toBeTruthy();
+  const settings = a.browser
+    .pages()
+    .find((page) => page.url().endsWith("/settings.html"))!;
+  await expect(
+    settings.getByRole("button", { name: "Download backup" }),
+  ).toBeVisible();
+  await settings.screenshot({ path: info.outputPath("settings.png") });
+});
+
+test("group owner approves an identified request, rotates and removes a member", async ({}, info) => {
+  const a = await launch(true),
+    b = await launch(true);
+  await a.page.setViewportSize({ width: 360, height: 620 });
+  await a.page.emulateMedia({ colorScheme: "dark" });
+  await a.ui.getByRole("button", { name: "Start secure chat" }).click();
+  await expect(a.ui.getByText("Invitation sent")).toBeVisible();
+  await relay(a.page, b.page, "991");
+  await b.ui.getByRole("button", { name: "Accept" }).click();
+  await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
+  await relay(b.page, a.page, "992");
+  await expect(a.ui.getByText("Ravi Lee")).toBeVisible();
+  await expect(a.ui.getByRole("textbox")).toHaveCount(0);
+  await a.ui.getByRole("button", { name: "Approve" }).click();
+  await expect(a.ui.getByRole("textbox")).toBeVisible();
+  await relay(a.page, b.page, "991");
+  await expect(b.ui.getByRole("textbox")).toBeVisible();
+  await a.ui.getByRole("button", { name: "Members" }).click();
+  await a.page.screenshot({ path: info.outputPath("members.png") });
+  await a.ui.getByRole("button", { name: "Rotate keys" }).click();
+  await expect(a.ui.getByText("Key epoch 2")).toBeVisible();
+  await relay(a.page, b.page, "991");
+  await a.ui.getByRole("button", { name: "Remove Ravi Lee" }).click();
+  await a.ui.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(a.ui.getByText("Key epoch 3")).toBeVisible();
+  await relay(a.page, b.page, "991");
+  await expect(b.ui.getByText("Access ended")).toBeVisible();
+  await expect(b.ui.getByRole("textbox")).toHaveCount(0);
+});
