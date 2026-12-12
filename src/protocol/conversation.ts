@@ -343,6 +343,11 @@ export function view(state: Conversation, profile: Profile, chat: Chat) {
   return {
     chat,
     self,
+    room:
+      session?.room ??
+      (stage.kind === "joining" || stage.kind === "offered"
+        ? stage.offer.invite.room
+        : null),
     owner: session?.owner,
     epoch: session ? String(read(session).groupContext.epoch) : null,
     members,

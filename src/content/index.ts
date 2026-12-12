@@ -33,7 +33,9 @@ function mount(route: Route) {
     layout();
     if (!connected) return;
     const rows = inbox(next);
-    const fingerprint = rows.map((row) => row.id).join("|");
+    const fingerprint = rows
+      .map((row) => row.id + ":" + row.wire.length)
+      .join("|");
     if (previous !== fingerprint) {
       previous = fingerprint;
       port1.postMessage({ rows });

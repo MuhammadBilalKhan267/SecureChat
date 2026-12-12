@@ -105,8 +105,8 @@ function connect(chat: Chat, port: MessagePort) {
     if (submit.disabled || previous?.busy) return;
     const content = { text: input.value, ...(photo ? { image: photo } : {}) };
     localError = "";
-    void run({ type: "send", content }).then(() => {
-      if (!previous?.error) {
+    void run({ type: "send", content }).then((applied) => {
+      if (applied) {
         input.value = "";
         photo = undefined;
         redraw();
@@ -363,7 +363,12 @@ function connect(chat: Chat, port: MessagePort) {
     const { model: m, busy, error } = screen;
     const wasFocused = document.activeElement === input;
     const focusLabel = document.activeElement?.getAttribute("aria-label");
-    const changed = previous?.model.stage !== m.stage;
+    const changed =
+      previous?.model.stage !== m.stage || previous.model.room !== m.room;
+    if (previous && previous.model.room !== m.room) {
+      input.value = "";
+      photo = undefined;
+    }
     if (changed) {
       details = false;
       ask = undefined;
@@ -371,7 +376,7 @@ function connect(chat: Chat, port: MessagePort) {
     }
     previous = screen;
     main.replaceChildren();
-    const bar = (m.stage === "idle" || collapsed) && !m.pending;
+    const bar = m.stage === "idle" || collapsed;
     const mode = bar ? "bar" : "panel";
     if (lastMode !== mode) {
       port.postMessage({ mode });
@@ -427,18 +432,17 @@ function connect(chat: Chat, port: MessagePort) {
           "icon",
         ),
       );
-      if (!m.pending)
-        header.append(
-          button(
-            "Minimize to ordinary WhatsApp",
-            () => {
-              collapsed = true;
-              redraw();
-            },
-            ChevronDown,
-            "icon",
-          ),
-        );
+      header.append(
+        button(
+          "Minimize to ordinary WhatsApp",
+          () => {
+            collapsed = true;
+            redraw();
+          },
+          ChevronDown,
+          "icon",
+        ),
+      );
       main.append(header);
       if (localError || error) {
         const banner = el("div", "banner", localError || error);
@@ -506,7 +510,9 @@ function connect(chat: Chat, port: MessagePort) {
         if (m.requests.length)
           main.append(
             button(
-              m.requests.length + " pending requests",
+              m.requests.length === 1
+                ? "1 pending request"
+                : m.requests.length + " pending requests",
               () => {
                 details = true;
                 redraw();

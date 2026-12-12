@@ -74,9 +74,9 @@ export function inbox(route: Route) {
     if (!wire.startsWith("SC1.") || wire.length > 44100) continue;
     size += wire.length;
     if (size > 3000000) break;
-    const meta = element
-      .querySelector(s.metadata)
-      ?.getAttribute("data-pre-plain-text");
+    const meta =
+      element.getAttribute("data-pre-plain-text") ??
+      element.querySelector(s.metadata)?.getAttribute("data-pre-plain-text");
     const label =
       route.chat.mode === "direct"
         ? route.chat.title

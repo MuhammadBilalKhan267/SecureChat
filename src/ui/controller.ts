@@ -20,17 +20,18 @@ export function controller(
   let sequence = 0;
   let rows: Row[] = [];
   let pending: ((success: boolean) => void) | undefined;
-  let active = false,
-    dirty = false;
+  let busy = false;
+  let scheduled = false;
+  let queue = Promise.resolve();
   let current: View | undefined;
   let error = "";
   let displayed = false;
   const channel = new BroadcastChannel("sc-state");
   channel.onmessage = (event) => {
-    if (event.data === chat.address) void refresh();
+    if (event.data === chat.address) schedule();
   };
   function show() {
-    if (current) render({ model: current, busy: active, error });
+    if (current) render({ model: current, busy, error });
   }
   function send(wire: string) {
     return new Promise<boolean>((resolve) => {
@@ -47,19 +48,19 @@ export function controller(
     if (data.ack === sequence && pending) pending(data.ok === true);
     else if (Array.isArray(data.rows)) {
       rows = data.rows;
-      void refresh();
+      schedule();
     }
   };
-  async function refresh(command?: Action) {
-    if (active) {
-      if (!command) dirty = true;
-      return;
-    }
-    active = true;
-    if (command) {
-      error = "";
-      show();
-    }
+  function schedule() {
+    if (scheduled) return;
+    scheduled = true;
+    queue = queue.then(async () => {
+      scheduled = false;
+      await refresh();
+    });
+  }
+  async function refresh(command?: Action, expected?: View) {
+    let applied = false;
     try {
       await transact(chat.address, initial, async (state, profile, save) => {
         const persist = async () => {
@@ -74,10 +75,23 @@ export function controller(
           }
         };
         if (command) {
+          const actual = view(state, profile, chat);
+          if (
+            !expected ||
+            actual.stage !== expected.stage ||
+            actual.room !== expected.room ||
+            actual.epoch !== expected.epoch ||
+            (actual.stage !== "idle" && actual.self !== expected.self)
+          ) {
+            current = actual;
+            error = "The chat changed. Check the members and try again.";
+            return;
+          }
           if (command.type !== "retry") {
             await act(state, profile, chat, command, Date.now());
             await persist();
           }
+          applied = true;
           await flush();
         }
         if (!state.outbox.length) {
@@ -127,13 +141,19 @@ export function controller(
         document.querySelector("main")?.replaceChildren(alert);
       }
     } finally {
-      active = false;
+      if (command) busy = false;
       show();
-      if (dirty) {
-        dirty = false;
-        void refresh();
-      }
     }
+    return applied;
   }
-  return (cmd: Action) => refresh(cmd);
+  return async (cmd: Action) => {
+    if (busy || !current) return false;
+    const expected = current;
+    busy = true;
+    error = "";
+    show();
+    const result = queue.then(() => refresh(cmd, expected));
+    queue = result.then(() => {});
+    return result;
+  };
 }
