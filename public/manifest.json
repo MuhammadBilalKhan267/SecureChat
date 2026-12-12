@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "128",
+  "name": "SecureChat",
+  "description": "Exchange encrypted messages and photos with other SecureChat users on WhatsApp Web.",
+  "version": "0.1.0",
+  "incognito": "not_allowed",
+  "action": { "default_title": "SecureChat settings" },
+  "background": { "service_worker": "worker.js" },
+  "options_ui": { "page": "settings.html", "open_in_tab": true },
+  "content_scripts": [
+    { "matches": ["https://web.whatsapp.com/*"], "js": ["content.js"] }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["chat.html"], "matches": ["https://web.whatsapp.com/*"] }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.whatsapp.com"
+  }
+}
