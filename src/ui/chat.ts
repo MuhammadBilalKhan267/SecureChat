@@ -451,9 +451,18 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         main.append(banner);
       }
       if (m.pending) {
+        const unconfirmed = screen.outcome !== "blocked";
+        const setup =
+          m.stage === "joining" || (m.stage === "joined" && m.epoch === "0");
         center(
-          "Delivery paused",
-          "Check the WhatsApp draft and connection. Only encrypted data is queued.",
+          unconfirmed
+            ? setup
+              ? "Waiting for a reply"
+              : "Send unconfirmed"
+            : "Delivery paused",
+          unconfirmed
+            ? "SecureChat could not confirm the outgoing message. Check WhatsApp before retrying to avoid sending it twice."
+            : "Check the WhatsApp draft and connection. Your message is still queued.",
           button(
             "Retry",
             () => execute({ type: "retry" }),

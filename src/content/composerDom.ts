@@ -36,7 +36,7 @@ export async function deliver(route: Route, wire: string) {
     current(route).rows.some(
       (row) => row.outgoing && wireText(row.element) === wire,
     );
-  if (echoed()) return;
+  if (echoed()) return "confirmed";
   const target = editor(current(route));
   if (draft(target) === "") {
     target.focus({ preventScroll: true });
@@ -64,5 +64,11 @@ export async function deliver(route: Route, wire: string) {
     send.click();
     return true;
   });
-  await until(5500, echoed);
+  try {
+    await until(5500, echoed);
+    return "confirmed";
+  } catch {
+    // A click can succeed even when the message is virtualized or collapsed.
+    return "unconfirmed";
+  }
 }

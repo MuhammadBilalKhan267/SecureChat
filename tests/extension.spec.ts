@@ -257,8 +257,18 @@ test("standalone message IDs survive new rows and never select a same-name chat 
         label.setAttribute("aria-label", "Example:");
         const text = document.createElement("span");
         text.dataset.testid = "selectable-text";
-        text.textContent = wire;
-        body.append(label, text);
+        text.textContent = wire.slice(0, 120) + "...";
+        const more = document.createElement("span");
+        more.setAttribute("role", "button");
+        more.textContent = "Read more";
+        more.onclick = () => {
+          text.textContent = "\u200e" + wire.slice(0, 120);
+          const rest = document.createElement("span");
+          rest.dataset.testid = "selectable-text";
+          rest.textContent = "\u200b" + wire.slice(120);
+          more.replaceWith(rest);
+        };
+        body.append(label, text, more);
         row.append(body);
         list.append(row);
       }
@@ -267,6 +277,7 @@ test("standalone message IDs survive new rows and never select a same-name chat 
   await start.click();
   await expect(a.ui.getByText("Invitation sent")).toBeVisible();
   await forward(a.page, b.page);
+  await expect(b.ui.getByRole("button", { name: "Decline" })).toBeVisible();
   await b.ui.getByRole("button", { name: "Accept" }).click();
   await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
   await forward(b.page, a.page);
@@ -299,4 +310,40 @@ test("standalone message IDs survive new rows and never select a same-name chat 
     "Account ID unavailable",
   );
   await expect(a.page.locator("iframe")).toHaveCount(0);
+});
+
+test("a delayed outgoing bubble releases the saved invitation once without a retry", async () => {
+  const { page, ui } = await launch();
+  await page.evaluate(() => {
+    const send = document.querySelector("footer button")!;
+    send.addEventListener(
+      "click",
+      (event) => {
+        event.stopImmediatePropagation();
+        const draft = document.querySelector("[contenteditable]")!;
+        const wire = draft.textContent!;
+        draft.replaceChildren();
+        const row = document.createElement("div");
+        row.dataset.id = "true_12002@c.us_late";
+        const body = document.createElement("span");
+        body.className = "selectable-text";
+        body.textContent = wire.slice(0, -1) + "!";
+        row.append(body);
+        document.querySelector("#messages")!.append(row);
+        window.addEventListener(
+          "reveal",
+          () => {
+            body.textContent = wire;
+          },
+          { once: true },
+        );
+      },
+      true,
+    );
+  });
+  await ui.getByRole("button", { name: "Start secure chat" }).click();
+  await expect(ui.getByText("Waiting for a reply")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("reveal")));
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+  await expect(page.locator('[data-id^="true_"]')).toHaveCount(1);
 });

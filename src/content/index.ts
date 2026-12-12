@@ -1,7 +1,7 @@
 import {
   inspect,
   sameConversation,
-  inbox,
+  transportRows,
   type Route,
 } from "./conversationDom.ts";
 import { deliver } from "./composerDom.ts";
@@ -75,17 +75,14 @@ function mount(route: Route) {
     route = next;
     layout();
     if (!connected) return;
-    const rows = inbox(next);
+    const { rows, sent } = transportRows(next);
     const anchors = next.opaque
       ? next.rows.slice(-160).map((row) => row.id)
       : [];
-    const fingerprint =
-      anchors.join(",") +
-      ";" +
-      rows.map((row) => row.id + ":" + row.wire.length).join("|");
+    const fingerprint = JSON.stringify([anchors, rows, sent]);
     if (previous !== fingerprint) {
       previous = fingerprint;
-      port1.postMessage({ rows, anchors });
+      port1.postMessage({ rows, anchors, sent });
     }
   }
   port1.onmessage = async ({ data }) => {
@@ -99,10 +96,10 @@ function mount(route: Route) {
     } else if (typeof data.wire === "string" && !busy) {
       busy = true;
       try {
-        await deliver(route, data.wire);
-        port1.postMessage({ ack: data.seq, ok: true });
+        const outcome = await deliver(route, data.wire);
+        port1.postMessage({ ack: data.seq, outcome });
       } catch {
-        port1.postMessage({ ack: data.seq, ok: false });
+        port1.postMessage({ ack: data.seq, outcome: "blocked" });
       } finally {
         busy = false;
       }

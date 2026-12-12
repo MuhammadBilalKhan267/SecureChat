@@ -85,7 +85,11 @@ function opaqueRow(element: HTMLElement, mode: Chat["mode"]): MessageRow {
   const author = authorLabel(element);
   let outgoing: boolean | undefined;
   if (own !== inbound) outgoing = own;
-  else if (!own && sender?.endsWith(":")) outgoing = false;
+  else if (
+    !own &&
+    (sender?.endsWith(":") || (author && sender && sender === author))
+  )
+    outgoing = false;
   return {
     id: element.dataset.id!,
     element,
@@ -185,38 +189,74 @@ function authorLabel(element: HTMLElement) {
   return clean(value?.match(/^.*?\]\s*(.+):\s*$/)?.[1] ?? "");
 }
 
-const expanded = new WeakSet<HTMLElement>();
+const expanded = new WeakMap<HTMLElement, string>();
+
+// A single message can contain several selectable spans, including nested
+// matches. Walk each text node once, excluding quotes, controls and time labels.
+function visiblePayload(element: HTMLElement) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let value = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (
+      !parent?.closest(s.body) ||
+      parent.closest(s.quoted) ||
+      parent.closest(s.decorations)
+    )
+      continue;
+    const control = parent.closest(s.readMore);
+    if (control && element.contains(control) && !control.querySelector(s.body))
+      continue;
+    if (parent.closest(s.expand)) continue;
+    value += node.textContent;
+    if (value.length > 50000) return "";
+  }
+  return value.replace(/[\s\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+}
+
 export function wireText(element: HTMLElement) {
-  const parts = Array.from(
-    element.querySelectorAll<HTMLElement>(s.body),
-  ).filter((part) => !part.closest(s.quoted));
-  const value = parts.at(-1)?.textContent?.trim() ?? "";
+  const value = visiblePayload(element);
   if (value.startsWith("SC1.")) {
-    const expand = element.querySelector<HTMLElement>(s.expand);
-    if (expand && !expanded.has(expand) && !expand.closest(s.quoted)) {
-      expanded.add(expand);
-      expand.click();
+    const expand =
+      element.querySelector<HTMLElement>(s.expand) ??
+      Array.from(element.querySelectorAll<HTMLElement>(s.readMore)).find(
+        (node) =>
+          /^read more$/i.test(
+            (node.getAttribute("aria-label") ?? node.textContent ?? "").trim(),
+          ) && !node.closest(s.quoted),
+      );
+    if (expand && !expand.closest(s.quoted)) {
+      if (expanded.get(expand) !== value) {
+        expanded.set(expand, value);
+        expand.click();
+      }
       return "";
     }
   }
   return value;
 }
-export function inbox(route: Route) {
+export function transportRows(route: Route) {
   const rows: Row[] = [];
+  const sent: string[] = [];
   let size = 0;
   for (const { id, element, author, outgoing } of route.rows
     .slice(-160)
     .reverse()) {
-    if (outgoing || !author) continue;
+    if (outgoing === undefined) continue;
     const wire = wireText(element);
     if (!wire.startsWith("SC1.") || wire.length > 44100) continue;
     size += wire.length;
     if (size > 3000000) break;
+    if (outgoing) {
+      sent.push(wire);
+      continue;
+    }
+    if (!author) continue;
     const label =
       route.chat.mode === "direct"
         ? route.chat.title
         : authorLabel(element) || "Group member";
     rows.push({ id, author, label, wire });
   }
-  return rows.reverse();
+  return { rows: rows.reverse(), sent };
 }

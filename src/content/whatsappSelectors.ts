@@ -15,7 +15,11 @@ export const selectors = {
   button: 'button, [role="button"]',
   row: "[data-id]",
   body: 'span.selectable-text, [data-testid="selectable-text"], [data-testid="msg-text"]',
-  expand: '[data-testid="caption-read-more-button"]',
+  expand:
+    '[data-testid="caption-read-more-button"], [data-testid="read-more"], [data-testid="read-more-button"]',
+  readMore: 'button, [role="button"]',
+  decorations:
+    '[aria-hidden="true"], [data-testid="msg-meta"], [data-testid="msg-time"]',
   metadata: "[data-pre-plain-text]",
   quoted:
     '[data-testid="quoted-message"], [data-testid="quoted-msg"], [data-testid="quoted-msg-container"]',

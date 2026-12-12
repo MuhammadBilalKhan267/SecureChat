@@ -11,7 +11,13 @@ import { assemble, type Row } from "../protocol/transport.ts";
 import { bindRows, transact } from "../storage/vault.ts";
 
 export type Action = Command | { type: "retry" };
-export type Screen = { model: View; error: string; busy: boolean };
+type Outcome = "confirmed" | "blocked" | "unconfirmed";
+export type Screen = {
+  model: View;
+  error: string;
+  busy: boolean;
+  outcome: Outcome;
+};
 export function controller(
   initialChat: Chat,
   port: MessagePort,
@@ -24,7 +30,9 @@ export function controller(
   let blocked = false;
   let sequence = 0;
   let rows: Row[] = [];
-  let pending: ((success: boolean) => void) | undefined;
+  let sent = new Set<string>();
+  let pending: ((result: Outcome) => void) | undefined;
+  let outcome: Outcome = "unconfirmed";
   let busy = false;
   let scheduled = false;
   let queue = Promise.resolve();
@@ -36,11 +44,11 @@ export function controller(
     if (event.data === chat.address) schedule();
   };
   function show() {
-    if (current) render({ model: current, busy, error });
+    if (current) render({ model: current, busy, error, outcome });
   }
   function send(wire: string) {
-    return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => pending?.(false), 9000);
+    return new Promise<Outcome>((resolve) => {
+      const timer = setTimeout(() => pending?.("unconfirmed"), 9000);
       pending = (ok) => {
         clearTimeout(timer);
         pending = undefined;
@@ -50,9 +58,10 @@ export function controller(
     });
   }
   port.onmessage = ({ data }) => {
-    if (data.ack === sequence && pending) pending(data.ok === true);
+    if (data.ack === sequence && pending) pending(data.outcome);
     else if (Array.isArray(data.rows)) {
       rows = data.rows;
+      sent = new Set(data.sent);
       anchors = data.anchors;
       schedule();
     }
@@ -95,11 +104,19 @@ export function controller(
         };
         const flush = async () => {
           while (state.outbox.length) {
-            if (!(await send(state.outbox[0]!))) return;
+            outcome = await send(state.outbox[0]!);
+            if (outcome !== "confirmed") return;
             state.outbox.shift();
             await persist();
           }
         };
+        // The DOM echo can arrive after the send timeout or after a reload.
+        // Only reconcile the exact queued bytes in order. Never replay on scan.
+        if (state.outbox.length && sent.has(state.outbox[0]!)) {
+          while (state.outbox.length && sent.has(state.outbox[0]!))
+            state.outbox.shift();
+          await persist();
+        }
         if (command) {
           const actual = view(state, profile, chat);
           if (
