@@ -410,7 +410,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
       const joined = m.stage === "joined";
       title.append(el("strong", "", "SecureChat"), el("p", "", chat.title));
       header.append(brand(), title);
-      if (joined && !m.pending) {
+      if (joined && !m.pending && !m.waiting) {
         const toggle = button(
           details ? "Back to chat" : "Members",
           () => {
@@ -516,6 +516,19 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
             "danger",
           ),
         );
+      } else if (m.waiting || m.stage === "joining") {
+        center(
+          "Connecting",
+          m.waiting
+            ? "Waiting for the other device to confirm the secure chat."
+            : "Waiting for the chat owner to finish setup.",
+          button("Cancel", () => confirm({ type: "close" })),
+          button(
+            m.waiting ? "Resend setup" : "Resend request",
+            () => execute({ type: "resend" }),
+            RotateCw,
+          ),
+        );
       } else if (details) memberList(m);
       else if (m.invite) {
         center(
@@ -537,10 +550,8 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         if (m.requests.length) memberList(m);
         else
           center(
-            joined ? "Invitation sent" : "Connecting",
-            joined
-              ? "Waiting for someone to accept."
-              : "Waiting for the chat owner to finish setup.",
+            "Invitation sent",
+            "Waiting for someone to accept.",
             button("Cancel", () => confirm({ type: "close" })),
           );
       } else {

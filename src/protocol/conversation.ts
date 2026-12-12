@@ -40,7 +40,13 @@ type Stage =
   | { kind: "idle" }
   | { kind: "offered"; offer: Offer }
   | { kind: "joining"; offer: Offer; ticket: Ticket }
-  | { kind: "joined"; session: Session; invite: Invite }
+  | {
+      kind: "joined";
+      session: Session;
+      invite: Invite;
+      waiting?: { target: string; welcome: string };
+      confirmation?: string;
+    }
   | { kind: "removed" };
 type Entry = { sender: string; time: number; content: Content };
 
@@ -70,7 +76,16 @@ export function initial(): Conversation {
   };
 }
 export type Command =
-  | { type: "start" | "accept" | "decline" | "rotate" | "close" | "invite" }
+  | {
+      type:
+        | "start"
+        | "accept"
+        | "decline"
+        | "rotate"
+        | "close"
+        | "invite"
+        | "resend";
+    }
   | { type: "approve" | "deny" | "remove"; key: string }
   | { type: "send"; content: Content };
 
@@ -119,8 +134,34 @@ function enqueue(state: Conversation, p: Packet) {
 
 type Joined = Extract<Stage, { kind: "joined" }>;
 
-// Before the first commit there is no message history or membership update
-// to discard. All later epochs must preserve their durable outbox.
+// Control payloads are single bytes, disjoint from serialized user JSON.
+const ready = 0;
+const requestConfirmation = 1;
+
+async function confirmJoin(state: Conversation, stage: Joined, retry?: string) {
+  if (retry) {
+    const challenge = await open(stage.session, retry);
+    ensure(
+      challenge.kind === "data" &&
+        challenge.sender === stage.session.owner &&
+        challenge.data.length === 1 &&
+        challenge.data[0] === requestConfirmation,
+    );
+    stage.session = challenge.session;
+    // Only replace a missing echo for our own setup reply, never user data.
+    if (pendingConfirmation(state)) state.outbox = [];
+  }
+  const response = await seal(stage.session, Uint8Array.of(ready));
+  stage.session = response.session;
+  enqueue(state, {
+    type: "data",
+    room: stage.session.room,
+    packet: response.packet,
+  });
+  ensure(state.outbox.length === 1);
+  stage.confirmation = state.outbox[0]!;
+}
+
 function creating(state: Conversation): boolean {
   return (
     state.stage.kind === "joined" &&
@@ -128,15 +169,38 @@ function creating(state: Conversation): boolean {
   );
 }
 
+function pendingConfirmation(state: Conversation) {
+  const stage = state.stage;
+  return (
+    stage.kind === "joined" &&
+    !!stage.confirmation &&
+    state.outbox[0] === stage.confirmation
+  );
+}
+
 function settingUp(state: Conversation) {
-  return state.stage.kind === "joining" || creating(state);
+  const stage = state.stage;
+  return (
+    stage.kind === "joining" ||
+    creating(state) ||
+    (stage.kind === "joined" && !!stage.waiting) ||
+    (!state.entries.length && pendingConfirmation(state))
+  );
 }
 
 export function canReceive(state: Conversation, packet: Packet) {
-  if (!state.outbox.length) return true;
   const stage = state.stage;
-  if (stage.kind === "joining")
-    return packet.type === "change" && packet.room === stage.offer.invite.room;
+  if (stage.kind === "joining" && packet.room === stage.offer.invite.room)
+    return packet.type === "change" || packet.type === "welcome";
+  if (stage.kind === "joined" && (stage.waiting || pendingConfirmation(state)))
+    return (
+      packet.room === stage.session.room &&
+      (packet.type === "data" ||
+        (pendingConfirmation(state) &&
+          packet.type === "welcome" &&
+          !!packet.retry))
+    );
+  if (!state.outbox.length) return true;
   if (stage.kind !== "joined" || !creating(state)) return false;
   return (
     (packet.type === "request" && packet.room === stage.session.room) ||
@@ -157,13 +221,23 @@ async function rekey(
   now: number,
 ) {
   const result = await change(active.session, action);
-  enqueue(state, {
-    type: "change",
-    room: active.session.room,
-    commit: result.commit,
-    welcome: result.welcome,
-    target: "add" in action ? requestKey(action.add) : null,
-  });
+  const { room, mode } = active.session;
+  const target = "add" in action ? requestKey(action.add) : null;
+  // In a direct chat only the creator belongs to the old epoch. The new
+  // member consumes the Welcome, never the commit for existing members.
+  if (mode === "direct" && target) {
+    ensure(result.welcome && creating(state));
+    active.waiting = { target, welcome: result.welcome };
+    enqueue(state, { type: "welcome", room, ...active.waiting });
+  } else {
+    enqueue(state, {
+      type: "change",
+      room,
+      commit: result.commit,
+      welcome: result.welcome,
+      target,
+    });
+  }
   active.session = result.session;
   state.lastRotation = now;
   state.sent = 0;
@@ -235,7 +309,35 @@ export async function act(
     });
     return;
   }
-  ensure(current.kind === "joined");
+  if (command.type === "resend") {
+    // A new outer ID distinguishes an explicit resend from its old DOM echo.
+    // Never create a second KeyPackage or advance the MLS epoch on retry.
+    if (current.kind === "joining") {
+      const { invite } = current.offer;
+      ensure(invite.created + lifetime > now);
+      enqueue(state, {
+        type: "request",
+        room: invite.room,
+        request: current.ticket.request,
+        retry: crypto.randomUUID(),
+      });
+    } else {
+      ensure(current.kind === "joined" && current.waiting);
+      const challenge = await seal(
+        current.session,
+        Uint8Array.of(requestConfirmation),
+      );
+      current.session = challenge.session;
+      enqueue(state, {
+        type: "welcome",
+        room: current.session.room,
+        ...current.waiting,
+        retry: challenge.packet,
+      });
+    }
+    return;
+  }
+  ensure(current.kind === "joined" && !current.waiting);
   const { session } = current;
   const owner = session.owner === myKey(profile);
   if (command.type === "send") {
@@ -324,7 +426,8 @@ export async function receive(
   if (stage.kind === "joining") {
     const { offer } = stage;
     if (
-      packet.type !== "change" ||
+      (packet.type !== "change" && packet.type !== "welcome") ||
+      (packet.type === "welcome" && chat.mode !== "direct") ||
       packet.room !== offer.invite.room ||
       packet.target !== myKey(profile) ||
       !packet.welcome ||
@@ -340,10 +443,19 @@ export async function receive(
     state.outbox = [];
     pin(state, profile, chat, offer);
     state.stage = { kind: "joined", session, invite: offer.invite };
+    if (packet.type === "welcome")
+      await confirmJoin(state, state.stage, packet.retry);
     return;
   }
   if (stage.kind !== "joined" || stage.session.room !== packet.room) return;
   const { session } = stage;
+  if (packet.type === "welcome") {
+    // A copied Welcome alone is never a reason to respond again. MLS must
+    // authenticate a fresh owner request in this session before we reply.
+    if (stage.confirmation && packet.retry && packet.target === myKey(profile))
+      await confirmJoin(state, stage, packet.retry);
+    return;
+  }
   if (packet.type === "request") {
     if (
       session.owner !== myKey(profile) ||
@@ -383,10 +495,22 @@ export async function receive(
   }
   if (result.kind === "data") {
     ensure(packet.type === "data");
-    const content = deserialize(result.data);
-    state.labels[result.sender] ??= label;
-    append(state, { sender: result.sender, time: now, content });
+    if (stage.waiting) ensure(result.sender === stage.waiting.target);
+    if (result.data.length === 1 && result.data[0] === ready) {
+      ensure(
+        chat.mode === "direct" &&
+          session.owner === myKey(profile) &&
+          result.sender !== session.owner,
+      );
+    } else {
+      const content = deserialize(result.data);
+      state.labels[result.sender] ??= label;
+      append(state, { sender: result.sender, time: now, content });
+    }
+    if (stage.waiting || pendingConfirmation(state)) state.outbox = [];
+    delete stage.waiting;
   } else ensure(packet.type === "change");
+  delete stage.confirmation;
   stage.session = result.session;
 }
 
@@ -422,6 +546,7 @@ export function view(state: Conversation, profile: Profile, chat: Chat) {
       changed: pinChanged(profile, chat, peer),
     })),
     pending: state.outbox.length,
+    waiting: stage.kind === "joined" && !!stage.waiting,
     setup: settingUp(state),
   };
 }

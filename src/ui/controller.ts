@@ -8,7 +8,7 @@ import {
   type Command,
   type View,
 } from "../protocol/conversation.ts";
-import { assemble, type Row } from "../protocol/transport.ts";
+import { assemble, inbox, type Row } from "../protocol/transport.ts";
 import { bindRows, transact } from "../storage/vault.ts";
 import type { DeliveryOutcome as Outcome } from "../content/composerDom.ts";
 
@@ -31,6 +31,7 @@ export function controller(
   let blocked = false;
   let sequence = 0;
   let rows: Row[] = [];
+  const remember = inbox();
   let sent = new Set<string>();
   let pending: ((result: Outcome) => void) | undefined;
   let outcome: Outcome = "unconfirmed";
@@ -61,7 +62,7 @@ export function controller(
   port.onmessage = ({ data }) => {
     if (data.ack === sequence && pending) pending(data.outcome);
     else if (Array.isArray(data.rows)) {
-      rows = data.rows;
+      rows = remember(data.rows);
       sent = new Set(data.sent);
       anchors = data.anchors;
       schedule();
@@ -125,6 +126,7 @@ export function controller(
           if (
             !expected ||
             actual.stage !== expected.stage ||
+            actual.waiting !== expected.waiting ||
             actual.room !== expected.room ||
             actual.epoch !== expected.epoch ||
             (actual.stage !== "idle" && actual.self !== expected.self)
@@ -143,6 +145,15 @@ export function controller(
         if (rows.length) {
           const packets = assemble(rows);
           let changed = false;
+          // A complete Welcome can arrive after data in an earlier scan.
+          // Process outstanding setup before considering those messages.
+          if (state.stage.kind === "joining") {
+            packets.sort(
+              (a, b) =>
+                Number(a.packet.type === "data") -
+                Number(b.packet.type === "data"),
+            );
+          }
           for (const packet of packets) {
             if (
               state.seen.includes(packet.id) ||
@@ -160,7 +171,8 @@ export function controller(
             } catch {
               if (
                 packet.packet.type === "data" ||
-                packet.packet.type === "change"
+                packet.packet.type === "change" ||
+                packet.packet.type === "welcome"
               ) {
                 error =
                   "A message could not be opened. Check for missing updates.";
@@ -173,7 +185,6 @@ export function controller(
               await persist();
               changed = false;
               await flush();
-              if (state.outbox.length) break;
             }
           }
           if (changed) await persist();

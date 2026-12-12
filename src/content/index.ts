@@ -196,7 +196,13 @@ new MutationObserver(refresh).observe(document.body, {
   childList: true,
   characterData: true,
   attributes: true,
-  attributeFilter: ["data-id", "data-testid", "aria-label", "title"],
+  attributeFilter: [
+    "data-id",
+    "data-testid",
+    "data-icon",
+    "aria-label",
+    "title",
+  ],
 });
 window.addEventListener("storage", refresh);
 window.addEventListener("resize", refresh);

@@ -18,6 +18,14 @@ const schema = z.discriminatedUnion("type", [
     type: z.literal("request"),
     room: digest,
     request: body.max(24000),
+    retry: z.uuidv4().optional(),
+  }),
+  z.strictObject({
+    type: z.literal("welcome"),
+    room: digest,
+    target: digest,
+    welcome: body,
+    retry: body.max(8000).optional(),
   }),
   z.strictObject({
     type: z.literal("change"),
@@ -104,6 +112,32 @@ export type Incoming = {
   label: string;
   packet: Packet;
 };
+
+// Scope to a single mounted conversation. Retain only bounded SC1 rows so
+// virtualizing an earlier bubble does not tear down a multipart packet.
+export function inbox() {
+  const recent = new Map<string, Row>();
+  let size = 0;
+  return (rows: Row[]) => {
+    for (const row of rows) {
+      if (row.wire.length > maxFrame || !row.wire.startsWith("SC1.")) continue;
+      const previous = recent.get(row.id);
+      if (previous) {
+        size -= previous.wire.length;
+        recent.delete(row.id);
+      }
+      recent.set(row.id, row);
+      size += row.wire.length;
+      while (recent.size > 160 || size > 3000000) {
+        const first = recent.values().next().value!;
+        size -= first.wire.length;
+        recent.delete(first.id);
+      }
+    }
+    return [...recent.values()];
+  };
+}
+
 export function assemble(rows: Row[]): Incoming[] {
   const pending = new Map<
     string,

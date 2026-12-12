@@ -9,7 +9,12 @@ import {
   type Command,
 } from "../src/protocol/conversation.ts";
 import { identity } from "../src/protocol/session.ts";
-import { assemble, frames, type Row } from "../src/protocol/transport.ts";
+import {
+  assemble,
+  frames,
+  inbox,
+  type Row,
+} from "../src/protocol/transport.ts";
 import { b64 } from "../src/protocol/codec.ts";
 
 function fixture(mode: Chat["mode"]) {
@@ -72,8 +77,9 @@ test("crossed direct invitations converge with consent and preserve an active se
   assert.deepEqual(owner.state.outbox, pending);
   await owner.deliver(request);
   const welcome = owner.take();
-  assert.equal(assemble(welcome)[0]!.packet.type, "change");
+  assert.equal(assemble(welcome)[0]!.packet.type, "welcome");
   await peer.deliver(welcome);
+  await owner.deliver(peer.take());
   assert.equal(peer.view().pending, 0);
   assert.equal(peer.view().members.length, 2);
   await peer.act({ type: "send", content: { text: "queued" } });
@@ -114,10 +120,17 @@ test("one acceptance opens a chat, a changed peer instead requires an explicit d
   await a.deliver(b.take());
   await b.deliver(a.take());
   assert.equal(b.view().members.length, 2);
+  const lost = b.take();
+  assert.equal(lost.length, 1);
+  assert.equal(a.view().waiting, true);
   await b.act({ type: "send", content: { text: "private hello" } });
   const secret = b.take();
   assert.ok(!secret[0]!.wire.includes("private hello"));
   await a.deliver(secret);
+  assert.equal(a.view().waiting, false);
+  // A late confirmation is not another chat message.
+  await a.deliver(lost);
+  assert.equal(a.view().entries.length, 1);
   assert.equal(a.view().entries[0]?.content.text, "private hello");
   await a.act({ type: "close" });
   await a.act({ type: "start" });
@@ -128,6 +141,66 @@ test("one acceptance opens a chat, a changed peer instead requires an explicit d
   assert.equal(a.view().requests[0]?.changed, true);
   assert.equal(a.view().members.length, 1);
   assert.deepEqual(a.take(), []);
+});
+
+test("direct setup survives lost frames and locks the owner until the admitted peer proves membership", async () => {
+  const client = fixture("direct");
+  const a = await client("Alice"),
+    b = await client("Bob");
+  await a.act({ type: "start" });
+  await b.deliver(a.take());
+  await b.act({ type: "accept" });
+  const request = assemble(b.take())[0]!.packet;
+  assert.equal(request.type, "request");
+  await b.act({ type: "resend" });
+  const resent = b.take();
+  const replacement = assemble(resent)[0]!.packet;
+  assert.equal(replacement.type, "request");
+  assert.equal(replacement.request, request.request);
+  await a.deliver(resent);
+  const welcome = a.take();
+  assert.equal(welcome.length, 1);
+  const original = assemble(welcome)[0]!.packet;
+  assert.equal(original.type, "welcome");
+  await assert.rejects(a.act({ type: "send", content: { text: "too early" } }));
+  await assert.rejects(a.act({ type: "rotate" }));
+  await a.act({ type: "resend" });
+  const retry = a.outgoing();
+  assert.equal(retry.length, 1);
+  const retried = assemble(retry)[0]!.packet;
+  assert.equal(retried.type, "welcome");
+  assert.equal(retried.welcome, original.welcome);
+  assert.notEqual(retry[0]!.wire, welcome[0]!.wire);
+  await b.deliver(retry);
+  const reply = b.take();
+  const data = assemble(reply)[0]!.packet;
+  assert.equal(data.type, "data");
+  const corrupt = frames({ ...data, packet: data.packet.slice(0, -8) });
+  await assert.rejects(a.deliver([{ ...reply[0]!, wire: corrupt[0]! }]));
+  assert.equal(a.view().waiting, true);
+  assert.equal(a.view().pending, 1);
+  a.take();
+  await b.deliver(welcome);
+  assert.equal(b.view().pending, 0);
+  await assert.rejects(b.deliver(retry));
+  assert.equal(b.view().pending, 0);
+  await a.act({ type: "resend" });
+  await b.deliver(a.outgoing());
+  assert.equal(b.view().pending, 1);
+  const missing = b.outgoing();
+  a.take();
+  await a.act({ type: "resend" });
+  await b.deliver(a.outgoing());
+  assert.equal(b.view().pending, 1);
+  assert.notEqual(b.outgoing()[0]?.wire, missing[0]?.wire);
+  await a.deliver(b.take());
+  assert.equal(a.view().waiting, false);
+  assert.equal(a.view().pending, 0);
+  assert.equal(a.view().epoch, "1");
+  assert.deepEqual(a.view().entries, []);
+  await a.act({ type: "send", content: { text: "connected" } });
+  await b.deliver(a.take());
+  assert.equal(b.view().entries[0]?.content.text, "connected");
 });
 
 test("a group invitation admits only approved requests and preserves the creator as sole coordinator", async () => {
@@ -172,6 +245,10 @@ test("multipart frames tolerate reordering and duplicates, reject gaps, mixed se
   }));
   const [first, ...rest] = rows;
   assert.ok(first && rest.length);
+  const remember = inbox();
+  assert.deepEqual(assemble(remember([first])), []);
+  assert.deepEqual(assemble(remember(rest))[0]?.packet, packet);
+  assert.deepEqual(assemble(inbox()(rest)), []);
   assert.deepEqual(assemble(rest), []);
   assert.deepEqual(assemble([...rest, { ...first, author: "b" }]), []);
   assert.deepEqual(

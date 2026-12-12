@@ -119,6 +119,14 @@
       send.disabled = true;
       const row = initial.cloneNode(true);
       row.removeAttribute("relayed");
+      row.querySelector('[data-testid="tail-out"]')?.remove();
+      row.querySelector('[aria-label="You:"]')?.remove();
+      const meta = document.createElement("div");
+      meta.dataset.testid = "msg-meta";
+      const receipt = document.createElement("span");
+      receipt.dataset.icon = "msg-dblcheck";
+      meta.append(receipt);
+      row.append(meta);
       row.dataset.id = crypto.randomUUID().replaceAll("-", "").toUpperCase();
       row.dataset.testid = "conv-msg-" + row.dataset.id;
       row.querySelector('[data-testid="selectable-text"]').textContent =

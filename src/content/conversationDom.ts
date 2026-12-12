@@ -78,16 +78,21 @@ function opaqueRow(element: HTMLElement, mode: Chat["mode"]): MessageRow {
   }
   const own = has(s.outgoing);
   const inbound = has(s.incoming);
-  const sender = element
-    .querySelector(s.sender)
-    ?.getAttribute("aria-label")
-    ?.trim();
   const author = authorLabel(element);
   let outgoing: boolean | undefined;
   if (own !== inbound) outgoing = own;
   else if (
     !own &&
-    (sender?.endsWith(":") || (author && sender && sender === author))
+    Array.from(element.querySelectorAll(s.sender)).some((node) => {
+      if (
+        node.closest(s.quoted) ||
+        node.closest(s.decorations) ||
+        node.closest(s.body)
+      )
+        return false;
+      const sender = node.getAttribute("aria-label")?.trim();
+      return sender?.endsWith(":") || (author && sender === author);
+    })
   )
     outgoing = false;
   return {

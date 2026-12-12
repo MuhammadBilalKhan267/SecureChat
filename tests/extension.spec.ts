@@ -107,9 +107,15 @@ test("unpacked extension exchanges only ciphertext and recovers from a blocked c
   await b.ui.getByRole("button", { name: "Accept" }).click();
   await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
   await relay(b.page, a.page);
-  await expect(a.ui.getByText("Secure chat started")).toBeVisible();
-  await relay(a.page, b.page);
+  await expect(
+    a.ui.getByRole("button", { name: "Resend setup" }),
+  ).toBeVisible();
+  await expect(a.ui.getByRole("textbox")).toHaveCount(0);
+  expect(await relay(a.page, b.page)).toHaveLength(1);
   const input = b.ui.getByRole("textbox");
+  await expect(input).toBeVisible();
+  expect(await relay(b.page, a.page)).toHaveLength(1);
+  await expect(a.ui.getByText("Secure chat started")).toBeVisible();
   await input.fill("Should we meet at five?");
   await input.press("Enter");
   await expect(input).toHaveValue("");
@@ -265,7 +271,7 @@ test("standalone message IDs survive new rows and never select a same-name chat 
       .locator("[data-id]:not([relayed])")
       .evaluateAll((nodes) =>
         nodes.flatMap((node) => {
-          if (!node.querySelector('[data-testid="tail-out"]')) return [];
+          if (!node.querySelector('[data-icon="msg-dblcheck"]')) return [];
           node.setAttribute("relayed", "");
           const value = node.querySelector(
             '[data-testid="selectable-text"]',
@@ -284,6 +290,8 @@ test("standalone message IDs survive new rows and never select a same-name chat 
         body.dataset.testid = "msg-container";
         const label = document.createElement("span");
         label.setAttribute("aria-label", "Example:");
+        const time = document.createElement("span");
+        time.setAttribute("aria-label", "12:45 PM");
         const text = document.createElement("span");
         text.dataset.testid = "selectable-text";
         text.textContent = wire.slice(0, 120) + "...";
@@ -297,7 +305,7 @@ test("standalone message IDs survive new rows and never select a same-name chat 
           rest.textContent = "\u200b" + wire.slice(120);
           more.replaceWith(rest);
         };
-        body.append(label, text, more);
+        body.append(time, label, text, more);
         row.append(body);
         list.append(row);
       }
@@ -310,10 +318,13 @@ test("standalone message IDs survive new rows and never select a same-name chat 
   await b.ui.getByRole("button", { name: "Accept" }).click();
   await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
   await forward(b.page, a.page);
-  await expect(a.ui.getByText("Secure chat started")).toBeVisible();
+  await expect(a.ui.getByText("Connecting", { exact: true })).toBeVisible();
+  await expect(a.ui.getByRole("textbox")).toHaveCount(0);
   await forward(a.page, b.page);
   const input = b.ui.getByRole("textbox");
   await expect(input).toBeVisible();
+  await forward(b.page, a.page);
+  await expect(a.ui.getByText("Secure chat started")).toBeVisible();
   await input.fill("Only in this conversation");
   await input.press("Enter");
   await expect(input).toHaveValue("");
@@ -407,8 +418,28 @@ test("acceptance completes setup when neither profile sees its own first outgoin
   await peer.ui.getByRole("button", { name: "Accept" }).click();
   await expect(peer.ui.getByText("Waiting for a reply")).toBeVisible();
   await relay(peer.page, owner.page);
-  await expect(owner.ui.getByText("Secure chat started")).toBeVisible();
-  await relay(owner.page, peer.page);
+  const resend = owner.ui.getByRole("button", { name: "Resend setup" });
+  await expect(resend).toBeVisible();
+  await expect(owner.ui.getByRole("textbox")).toHaveCount(0);
+  // The first Welcome is visible to the owner but never reaches the peer.
+  await owner.page
+    .locator('[data-id^="true_"]:not([relayed])')
+    .evaluate((node) => node.setAttribute("relayed", ""));
+  await owner.page.reload();
+  await resend.click();
+  await expect(resend).toBeEnabled();
+  expect(await relay(owner.page, peer.page)).toHaveLength(1);
   await expect(peer.ui.getByRole("textbox")).toBeVisible();
-  await expect(peer.page.locator('[data-id^="true_"]')).toHaveCount(1);
+  await expect(peer.page.locator('[data-id^="true_"]')).toHaveCount(2);
+  // Lose the return confirmation as well. Repeating setup must elicit a
+  // fresh authenticated response without rejoining or resetting history.
+  await peer.page
+    .locator('[data-id^="true_"]:not([relayed])')
+    .evaluate((node) => node.setAttribute("relayed", ""));
+  await resend.click();
+  await expect(resend).toBeEnabled();
+  expect(await relay(owner.page, peer.page)).toHaveLength(1);
+  await expect(peer.page.locator('[data-id^="true_"]')).toHaveCount(3);
+  await relay(peer.page, owner.page);
+  await expect(owner.ui.getByText("Secure chat started")).toBeVisible();
 });
