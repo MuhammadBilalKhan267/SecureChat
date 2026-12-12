@@ -1,0 +1,65 @@
+# SecureChat
+
+SecureChat is a local Chromium extension for encrypted text and photos in existing WhatsApp Web conversations. Both sides need the extension. There is no SecureChat server, account, QR step or key entry.
+
+**Experimental. Use disposable test data.** The browser tests use a simulated WhatsApp page. Live transport compatibility, resistance to active attacks and suitability for sensitive conversations have not been established. Read [Security and protocol](docs/security.md) before testing.
+
+## Build and load
+
+Use Node 24.14 or later in the 24.x line and npm. From the repository root, run
+
+```sh
+npm ci --ignore-scripts
+npm run build
+```
+
+1. In Chromium, go to `chrome://extensions` and enable Developer mode.
+2. Select **Load unpacked** and choose the generated `dist` directory. The manifest requires Chromium 128 or later.
+3. Open or reload WhatsApp Web. Use a separate browser profile for each test account.
+4. To restore an identity, open the extension toolbar action before starting or accepting a conversation.
+
+Rebuild after changing source files. Reload the unpacked extension, then reload the WhatsApp tab. Back up your identity before removing the extension or clearing its data.
+
+## Start a conversation
+
+Open an existing conversation that has a visible message history. Select **Start secure chat**. The recipient opens the same chat and selects **Accept**. Keep both Web tabs on that conversation until the secure composer appears. Setup messages are visible to other clients.
+
+In groups, each participant accepts the invitation and the creator approves each request. Check the names in **Members** before sending. The owner can invite again, rotate keys or remove a member. SecureChat supports up to 16 identities including the owner. The owner must remove departed WhatsApp members separately, before sending any more sensitive messages.
+
+Type only in the SecureChat panel. Enter sends and Shift+Enter inserts a line break. Attach, paste or drop a JPEG, PNG or WebP into the secure composer. The extension resizes and re-encodes photos. Use ordinary WhatsApp only for content that can travel without the extra layer. Minimizing the secure panel returns to ordinary WhatsApp.
+
+Other clients see encoded control traffic and ciphertext. Message timing, sizes and WhatsApp participants remain visible. Native WhatsApp search, reactions, replies, disappearing messages, deletion and edits do not manage the local SecureChat history.
+
+## Recovery
+
+- **No button**. The adapter needs a readable account identifier, a consistent chat ID in rendered messages, a header and a footer. Empty chats and unsupported DOM layouts can lack these. Never type a secret into the native editor to test encryption.
+- **Delivery paused**. Minimize the panel and check for an existing draft or connection issue. Return to the same chat and select **Retry**. The outbox retains the original encoded frames. An ambiguous delivery can produce duplicate WhatsApp rows.
+- **Identity changed**. Stop if the change was unexpected. Confirm independently who controls the account before approving a new identity. A malicious first exchange can defeat automatic trust.
+- **Missing updates**. Load older rows in ordinary WhatsApp and reopen the panel. If the necessary messages have expired or the session cannot recover, coordinate a new session. Each device must end the old conversation locally. This erases its local chat history and session state. The owner should issue a fresh invitation.
+- **New profile**. Use the toolbar action to download an encrypted identity backup. Store the file and a long, unique passphrase separately. Restore only into an empty profile. Start new sessions and retire the old profile. A lost passphrase or deleted local history cannot be recovered.
+
+## Verify changes
+
+```sh
+npm run lint
+npm run check
+npm test
+npx --no-install playwright install chromium --no-shell
+npm run e2e
+npm audit --audit-level=high
+```
+
+The browser tests use disposable Chromium profiles. Playwright intercepts the WhatsApp URL with [a local fixture](tests/whatsapp.html), allows extension resources and aborts other routed requests. No login is required. Screenshots go to `test-results`. [CI](.github/workflows/ci.yml) runs the checks on Linux. It does not publish the extension.
+
+## Code map
+
+| Location | Responsibility |
+| --- | --- |
+| [src/content](src/content) | WhatsApp selectors, conversation reads, composer writes and frame lifetime |
+| [src/worker.ts](src/worker.ts) | Bind a frame to the isolated content script and open settings |
+| [src/protocol](src/protocol) | MLS, invitations, membership policy, media validation and frame assembly |
+| [src/storage](src/storage) | IndexedDB transactions, local encryption and identity backup |
+| [src/ui](src/ui) | Conversation commands, rendering, photo conversion and settings |
+| [public](public) | MV3 manifest, HTML, styles and visual assets |
+| [scripts/build.mjs](scripts/build.mjs) | Bundle local code, check imports and collect third-party notices |
+| [tests](tests) | Protocol, persistence and Chromium integration tests |
