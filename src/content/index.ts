@@ -1,6 +1,6 @@
 import {
   inspect,
-  sameConversation,
+  compareRoute,
   transportRows,
   type Route,
 } from "./conversationDom.ts";
@@ -73,6 +73,10 @@ function mount(route: Route) {
   }
   function sync(next: Route) {
     route = next;
+    if (frame.inert) {
+      frame.inert = false;
+      frame.style.visibility = "";
+    }
     layout();
     if (!connected) return;
     const { rows, sent } = transportRows(next);
@@ -96,12 +100,13 @@ function mount(route: Route) {
     } else if (typeof data.wire === "string" && !busy) {
       busy = true;
       try {
-        const outcome = await deliver(route, data.wire);
+        const outcome = await deliver(route, data.wire, listeners.signal);
         port1.postMessage({ ack: data.seq, outcome });
       } catch {
-        port1.postMessage({ ack: data.seq, outcome: "blocked" });
+        port1.postMessage({ ack: data.seq, outcome: "unconfirmed" });
       } finally {
         busy = false;
+        if (frame.inert) refresh();
       }
     }
   };
@@ -133,6 +138,14 @@ function mount(route: Route) {
     get route() {
       return route;
     },
+    suspendDuringRender() {
+      if (!busy || !route.header.isConnected || !route.footer.isConnected)
+        return false;
+      // Hide the old conversation until a complete scan verifies it again.
+      frame.inert = true;
+      frame.style.visibility = "hidden";
+      return true;
+    },
     sync,
     dispose() {
       clearTimeout(readyTimer);
@@ -160,12 +173,13 @@ function statusNotice(root: HTMLElement, reason: string) {
 let mounted: ReturnType<typeof mount> | undefined;
 function scan() {
   const route = inspect();
-  if (
-    mounted &&
-    (!route || !("chat" in route) || !sameConversation(mounted.route, route))
-  ) {
-    mounted.dispose();
-    mounted = undefined;
+  if (mounted) {
+    const status = compareRoute(mounted.route, route);
+    if (status === "unverified" && mounted.suspendDuringRender()) return;
+    if (status !== "same") {
+      mounted.dispose();
+      mounted = undefined;
+    }
   }
   if (!route) {
     notice.remove();

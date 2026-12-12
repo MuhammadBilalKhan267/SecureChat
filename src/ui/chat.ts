@@ -464,7 +464,11 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
             "WhatsApp's Send button is unavailable. Check the conversation before retrying.",
           editor:
             "WhatsApp's message box is not ready. Reopen the conversation.",
-          blocked: "Check that the same WhatsApp conversation is still open.",
+          route:
+            "SecureChat could not verify the open conversation. Reopen this chat.",
+          read: "SecureChat could not read the WhatsApp message list.",
+          insert: "WhatsApp did not accept the encrypted draft.",
+          invalid: "This queued message has an unsupported format.",
           confirmed: "Your message is queued.",
         }[screen.outcome];
         const retry = button(

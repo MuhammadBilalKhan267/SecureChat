@@ -315,6 +315,56 @@ test("standalone message IDs survive new rows and never select a same-name chat 
   await expect(a.ui.getByText("Invitation sent")).toBeVisible();
   await forward(a.page, b.page);
   await expect(b.ui.getByRole("button", { name: "Decline" })).toBeVisible();
+  // On this profile, focusing the editor and expanding an encoded draft
+  // both trigger a render. The draft must survive both without a second paste.
+  await b.page.evaluate(() => {
+    const title = document.querySelector<HTMLElement>(
+      '[data-testid="conversation-info-header-chat-title"]',
+    )!;
+    const footer = document.querySelector("footer")!;
+    footer.addEventListener(
+      "focusin",
+      (event) => {
+        if (
+          !(event.target instanceof HTMLElement) ||
+          !event.target.isContentEditable
+        )
+          return;
+        const label = title.textContent;
+        title.textContent = "";
+        setTimeout(() => {
+          title.textContent = label;
+        }, 140);
+      },
+      { once: true },
+    );
+    footer.dataset.pastes = "0";
+    footer.addEventListener("paste", () => {
+      footer.dataset.pastes = String(Number(footer.dataset.pastes) + 1);
+      const list = document.querySelector("#messages")!;
+      const previous = Array.from(list.children);
+      const placeholder = previous[0]!.cloneNode(true) as HTMLElement;
+      placeholder.dataset.id = crypto.randomUUID();
+      placeholder.dataset.testid = "conv-msg-" + placeholder.dataset.id;
+      list.append(placeholder);
+      // First render overlaps. By the time Send appears only the new row
+      // is visible. The original rows return after the editor settles.
+      setTimeout(() => {
+        for (const row of previous) row.remove();
+      }, 100);
+      setTimeout(() => {
+        list.prepend(...previous);
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => placeholder.remove()),
+        );
+      }, 350);
+    });
+    const send = footer.querySelector("button")!;
+    send.dataset.clicks = "0";
+    send.addEventListener("click", () => {
+      send.dataset.clicks = String(Number(send.dataset.clicks) + 1);
+    });
+  });
   await b.ui.getByRole("button", { name: "Accept" }).click();
   await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
   await forward(b.page, a.page);
@@ -325,10 +375,54 @@ test("standalone message IDs survive new rows and never select a same-name chat 
   await expect(input).toBeVisible();
   await forward(b.page, a.page);
   await expect(a.ui.getByText("Secure chat started")).toBeVisible();
-  await input.fill("Only in this conversation");
+  for (const text of [
+    "First reply",
+    "Second reply",
+    "Only in this conversation",
+  ]) {
+    await input.fill(text);
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await forward(b.page, a.page);
+    await expect(a.ui.getByText(text, { exact: true })).toHaveCount(1);
+  }
+  await expect(b.page.locator("footer button")).toHaveAttribute(
+    "data-clicks",
+    "5",
+  );
+  await expect(b.page.locator("footer")).toHaveAttribute("data-pastes", "5");
+  // A new conversation can reuse the same title, header and native editor.
+  // Replace every message ID during focus, before the pending write.
+  await b.page.locator("footer").evaluate((footer) => {
+    footer.addEventListener(
+      "focusin",
+      () => {
+        const list = document.querySelector("#messages")!;
+        const other = list.firstElementChild!.cloneNode(true) as HTMLElement;
+        other.dataset.id = "ABCD000000000000000099";
+        other.dataset.testid = "conv-msg-" + other.dataset.id;
+        list.replaceChildren(other);
+      },
+      { once: true },
+    );
+    footer.addEventListener("paste", () =>
+      footer.setAttribute("data-pasted", "true"),
+    );
+  });
+  await input.fill("Do not cross conversations");
   await input.press("Enter");
-  await expect(input).toHaveValue("");
-  await forward(b.page, a.page);
+  await expect(
+    b.ui.getByRole("button", { name: "Start secure chat" }),
+  ).toBeVisible();
+  await expect(b.page.locator("footer")).not.toHaveAttribute(
+    "data-pasted",
+    "true",
+  );
+  await expect(b.page.locator("[contenteditable]")).toHaveText("");
+  await expect(b.page.locator("footer button")).toHaveAttribute(
+    "data-clicks",
+    "5",
+  );
   const message = a.ui.getByText("Only in this conversation");
   await expect(message).toBeVisible();
   await a.page.locator("#messages").evaluate((list) => {

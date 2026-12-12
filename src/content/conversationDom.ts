@@ -48,7 +48,7 @@ type MessageRow = {
   author: string | undefined;
 };
 export type Route = Panel & { chat: Chat; rows: MessageRow[]; opaque: boolean };
-type Blocked = { root: HTMLElement; reason: string };
+type Blocked = { root: HTMLElement; reason: string; rendering?: true };
 
 function conversationMode(header: HTMLElement) {
   const info = header.querySelector(s.info);
@@ -119,7 +119,8 @@ export function inspect(): Route | Blocked | undefined {
   const title = clean(
     header.querySelector<HTMLElement>(s.title)?.innerText ?? "",
   );
-  if (!title) return { root, reason: "Chat header unavailable" };
+  if (!title)
+    return { root, reason: "Chat header unavailable", rendering: true };
   const list = root.querySelector(s.messages) ?? root;
   const elements = Array.from(list.querySelectorAll<HTMLElement>(s.row)).filter(
     (e) => !e.closest(s.quoted),
@@ -149,7 +150,8 @@ export function inspect(): Route | Blocked | undefined {
       },
     };
   }
-  if (!elements.length) return { root, reason: "Load a message first" };
+  if (!elements.length)
+    return { root, reason: "Load a message first", rendering: true };
   const mode = conversationMode(header);
   if (!mode) return { root, reason: "Chat type unavailable" };
   if (
@@ -172,19 +174,22 @@ export function inspect(): Route | Blocked | undefined {
   };
 }
 
-export function sameConversation(a: Route, b: Route) {
+// A virtualized list can temporarily lose every original ID while a long
+// draft grows. Only a verified match permits a write, never the title alone.
+export function compareRoute(a: Route, b: ReturnType<typeof inspect>) {
+  if (!b || a.root !== b.root) return "changed";
+  if ("reason" in b) return b.rendering ? "unverified" : "changed";
   if (
-    a.root !== b.root ||
     a.header !== b.header ||
     a.footer !== b.footer ||
     a.chat.address !== b.chat.address ||
     a.chat.title !== b.chat.title ||
     a.opaque !== b.opaque
   )
-    return false;
-  if (!a.opaque) return true;
+    return "changed";
+  if (!a.opaque) return "same";
   const anchors = new Set(a.rows.map((row) => row.id));
-  return b.rows.some((row) => anchors.has(row.id));
+  return b.rows.some((row) => anchors.has(row.id)) ? "same" : "unverified";
 }
 
 function authorLabel(element: HTMLElement) {
@@ -198,7 +203,7 @@ const expanded = new WeakMap<HTMLElement, string>();
 
 // A single message can contain several selectable spans, including nested
 // matches. Walk each text node once, excluding quotes, controls and time labels.
-function visiblePayload(element: HTMLElement) {
+export function visiblePayload(element: HTMLElement) {
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
   let value = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
