@@ -16,7 +16,13 @@ Both direct and group conversations use the [MLS protocol](https://www.rfc-edito
 
 [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) and [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) standardize ML-KEM and ML-DSA. The [post-quantum MLS suites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) and [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) are separate work. Their use gives no guarantee against future cryptanalysis, side channels or implementation bugs. The MLS library discloses that it lacks a formal security audit. The SC1 invitation, admission, transport and persistence rules also need independent review.
 
-Each profile uses a signing identity. A new room has a random 32-byte ID. Its MLS basic credential binds that room to the SHA-256 digest of the member's signing key. A local record is indexed by the digest of the observed account and conversation identifiers. Titles never select keys. Changes to the identifiers can produce a new, unpinned local record. Public signing keys permit correlation across invitations.
+Each profile uses a signing identity. A new room has a random 32-byte ID. Its MLS basic credential binds that room to the SHA-256 digest of the member's signing key. Public signing keys permit correlation across invitations.
+
+## Local conversation lookup
+
+When WhatsApp embeds an address in each row, the adapter uses the account and consistent conversation address. In layouts with standalone message IDs, it checks the matching `conv-msg-` marker and English contact or group info control. It stores a random local address and up to 320 hashed message IDs per conversation in an encrypted account and mode index. Overlap with one known conversation selects its address. Conflicting matches block the frame. The adapter checks for overlap again before submitting a frame.
+
+Titles never select keys. No overlap can create a fresh, unpinned record even for a previously visited chat. Message IDs, sender labels and account hints are untrusted. Group rows without participant IDs use display labels for request handling, so duplicate or changing names can affect attribution and continuity. An active page can replay routing hints. MLS authenticates its own participants and messages independently of these hints.
 
 ## Invitation and membership
 

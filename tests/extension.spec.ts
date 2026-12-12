@@ -9,7 +9,7 @@ import path from "node:path";
 
 const extension = path.resolve("dist");
 const contexts: BrowserContext[] = [];
-async function launch(group = false) {
+async function launch(group = false, opaque = false) {
   const browser = await chromium.launchPersistentContext("", {
     channel: "chromium",
     headless: true,
@@ -27,7 +27,10 @@ async function launch(group = false) {
       return route.continue();
     if (route.request().url() === "https://web.whatsapp.com/") {
       const { readFile } = await import("node:fs/promises");
-      const fixture = await readFile("tests/whatsapp.html", "utf8");
+      const fixture = await readFile(
+        opaque ? "tests/opaque.html" : "tests/whatsapp.html",
+        "utf8",
+      );
       return route.fulfill({
         body: group
           ? fixture
@@ -220,4 +223,80 @@ test("group owner approves an identified request, rotates and removes a member",
   await relay(a.page, b.page, "991");
   await expect(b.ui.getByText("Access ended")).toBeVisible();
   await expect(b.ui.getByRole("textbox")).toHaveCount(0);
+});
+
+test("standalone message IDs survive new rows and never select a same-name chat by title", async ({}, info) => {
+  const a = await launch(false, true),
+    b = await launch(false, true);
+  const start = a.ui.getByRole("button", { name: "Start secure chat" });
+  await expect(start).toBeVisible();
+  await a.page.screenshot({ path: info.outputPath("launcher.png") });
+  async function forward(from: Page, to: Page) {
+    const wires = await from
+      .locator("[data-id]:not([relayed])")
+      .evaluateAll((nodes) =>
+        nodes.flatMap((node) => {
+          if (!node.querySelector('[data-testid="tail-out"]')) return [];
+          node.setAttribute("relayed", "");
+          const value = node.querySelector(
+            '[data-testid="selectable-text"]',
+          )?.textContent;
+          return value?.startsWith("SC1.") ? [value] : [];
+        }),
+      );
+    expect(wires.length).toBeGreaterThan(0);
+    await to.locator("#messages").evaluate((list, wires) => {
+      for (const wire of wires) {
+        const id = crypto.randomUUID().replaceAll("-", "").toUpperCase();
+        const row = document.createElement("div");
+        row.dataset.id = id;
+        row.dataset.testid = "conv-msg-" + id;
+        const body = document.createElement("div");
+        body.dataset.testid = "msg-container";
+        const label = document.createElement("span");
+        label.setAttribute("aria-label", "Example:");
+        const text = document.createElement("span");
+        text.dataset.testid = "selectable-text";
+        text.textContent = wire;
+        body.append(label, text);
+        row.append(body);
+        list.append(row);
+      }
+    }, wires);
+  }
+  await start.click();
+  await expect(a.ui.getByText("Invitation sent")).toBeVisible();
+  await forward(a.page, b.page);
+  await b.ui.getByRole("button", { name: "Accept" }).click();
+  await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
+  await forward(b.page, a.page);
+  await expect(a.ui.getByText("Secure chat started")).toBeVisible();
+  await forward(a.page, b.page);
+  const input = b.ui.getByRole("textbox");
+  await expect(input).toBeVisible();
+  await input.fill("Only in this conversation");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await forward(b.page, a.page);
+  const message = a.ui.getByText("Only in this conversation");
+  await expect(message).toBeVisible();
+  await a.page.locator("#messages").evaluate((list) => {
+    const recent = list.lastElementChild as HTMLElement;
+    sessionStorage.setItem("recent", recent.dataset.id!);
+    list.firstElementChild?.remove();
+  });
+  await a.page.reload();
+  await expect(message).toBeVisible();
+  await a.page.locator("[data-id]").evaluate((row) => {
+    row.setAttribute("data-id", "ABCD000000000000000009");
+    row.setAttribute("data-testid", "conv-msg-ABCD000000000000000009");
+  });
+  await expect(start).toBeVisible();
+  await expect(message).toHaveCount(0);
+  await a.page.evaluate(() => localStorage.removeItem("last-wid-md"));
+  await a.page.reload();
+  await expect(a.page.getByRole("status")).toContainText(
+    "Account ID unavailable",
+  );
+  await expect(a.page.locator("iframe")).toHaveCount(0);
 });

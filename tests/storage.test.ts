@@ -3,6 +3,7 @@ import { openDB } from "idb";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  bindRows,
   getProfile,
   restore,
   transact,
@@ -10,6 +11,18 @@ import {
 } from "../src/storage/vault.ts";
 import { backup, decryptBackup } from "../src/storage/backup.ts";
 import { identity } from "../src/protocol/session.ts";
+
+test("standalone IDs resolve only within one account and cannot join previously separate histories", async () => {
+  const first = await bindRows("account/direct", ["one", "two"]);
+  const other = await bindRows("account/direct", ["three"]);
+  assert.notEqual(first, other);
+  assert.notEqual(await bindRows("different/direct", ["one"]), first);
+  await assert.rejects(bindRows("account/direct", ["one", "three"]));
+  await assert.rejects(bindRows("account/direct", ["three"], first));
+  await assert.rejects(bindRows("account/direct", []));
+  assert.equal(await bindRows("account/direct", ["two", "four"], first), first);
+  assert.equal(await bindRows("account/direct", ["four"]), first);
+});
 
 test("restoration authenticates the identity, header and payload and excludes transport secrets", async () => {
   const id = await identity();

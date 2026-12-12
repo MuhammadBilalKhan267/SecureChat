@@ -1,11 +1,17 @@
 export const selectors = {
   conversation: "#main",
   header: "header",
+  info: '[data-testid="conversation-info-header-button"]',
+  messages: '[data-testid="conversation-panel-messages"]',
+  outgoing:
+    '[data-testid="tail-out"], [data-icon="tail-out"], .message-out, [aria-label="You:" i], [aria-label="You" i]',
+  incoming: '[data-testid="tail-in"], [data-icon="tail-in"], .message-in',
+  sender: '[data-testid="msg-container"] span[aria-label]:not([aria-hidden])',
   title:
     '[data-testid="conversation-info-header-chat-title"], span[title][dir="auto"], span[title]',
   footer: "footer",
   composer: '[contenteditable="true"][role="textbox"]',
-  send: '[data-icon="send"], [data-icon="wds-ic-send-filled"], [data-testid="send"]',
+  send: '[data-icon="send"], [data-icon="wds-ic-send-filled"], [data-testid="send"], [data-testid="compose-btn-send"], button[aria-label="Send" i], button[aria-label="Send message" i]',
   button: 'button, [role="button"]',
   row: "[data-id]",
   body: 'span.selectable-text, [data-testid="selectable-text"], [data-testid="msg-text"]',

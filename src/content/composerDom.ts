@@ -1,14 +1,14 @@
-import { active, wireText, type Route } from "./conversationDom.ts";
+import {
+  inspect,
+  sameConversation,
+  wireText,
+  type Route,
+} from "./conversationDom.ts";
 import { selectors as s } from "./whatsappSelectors.ts";
 
 function current(route: Route) {
-  const next = active();
-  if (
-    !next ||
-    next.root !== route.root ||
-    next.chat.address !== route.chat.address ||
-    next.chat.title !== route.chat.title
-  )
+  const next = inspect();
+  if (!next || !("chat" in next) || !sameConversation(route, next))
     throw Error("Conversation changed");
   return next;
 }
@@ -53,9 +53,13 @@ export async function deliver(route: Route, wire: string) {
     const next = current(route);
     if (editor(next) !== target || draft(target) !== wire)
       throw Error("Draft mismatch");
-    const buttons = next.footer.querySelectorAll(s.send);
-    if (buttons.length !== 1) return false;
-    const send = buttons[0]?.closest<HTMLElement>(s.button);
+    const buttons = new Set(
+      Array.from(next.footer.querySelectorAll(s.send), (node) =>
+        node.closest<HTMLElement>(s.button),
+      ),
+    );
+    if (buttons.size !== 1) return false;
+    const [send] = buttons;
     if (!send || !next.footer.contains(send)) return false;
     send.click();
     return true;

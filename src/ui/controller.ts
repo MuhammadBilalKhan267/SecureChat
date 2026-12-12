@@ -8,15 +8,20 @@ import {
   type View,
 } from "../protocol/conversation.ts";
 import { assemble, type Row } from "../protocol/transport.ts";
-import { transact } from "../storage/vault.ts";
+import { bindRows, transact } from "../storage/vault.ts";
 
 export type Action = Command | { type: "retry" };
 export type Screen = { model: View; error: string; busy: boolean };
 export function controller(
-  chat: Chat,
+  initialChat: Chat,
   port: MessagePort,
   render: (screen: Screen) => void,
+  opaque: boolean,
 ) {
+  let chat = initialChat;
+  let boundAddress: string | undefined;
+  let anchors: string[] = [];
+  let blocked = false;
   let sequence = 0;
   let rows: Row[] = [];
   let pending: ((success: boolean) => void) | undefined;
@@ -48,6 +53,7 @@ export function controller(
     if (data.ack === sequence && pending) pending(data.ok === true);
     else if (Array.isArray(data.rows)) {
       rows = data.rows;
+      anchors = data.anchors;
       schedule();
     }
   };
@@ -60,8 +66,28 @@ export function controller(
     });
   }
   async function refresh(command?: Action, expected?: View) {
+    if (blocked) return false;
     let applied = false;
     try {
+      if (opaque) {
+        try {
+          boundAddress = await bindRows(
+            initialChat.address,
+            anchors,
+            boundAddress,
+          );
+          chat = { ...initialChat, address: boundAddress };
+        } catch {
+          blocked = true;
+          port.postMessage({ mode: "bar" });
+          const alert = document.createElement("p");
+          alert.className = "banner";
+          alert.textContent = "SecureChat: check chat IDs";
+          document.querySelector("main")?.replaceChildren(alert);
+          current = undefined;
+          return false;
+        }
+      }
       await transact(chat.address, initial, async (state, profile, save) => {
         const persist = async () => {
           await save();

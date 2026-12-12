@@ -1,4 +1,9 @@
-import { active, inbox, type Route } from "./conversationDom.ts";
+import {
+  inspect,
+  sameConversation,
+  inbox,
+  type Route,
+} from "./conversationDom.ts";
 import { deliver } from "./composerDom.ts";
 
 function mount(route: Route) {
@@ -12,6 +17,9 @@ function mount(route: Route) {
   let previous = "";
   let busy = false;
   let connected = false;
+  const readyTimer = setTimeout(() => {
+    if (mode === "hidden") statusNotice(route.root, "Reload extension and tab");
+  }, 8000);
   // The native editor stays mounted behind the secure conversation. Prevent
   // trusted user input from reaching it, including during a send or a retry.
   function preventNativeInput(event: Event) {
@@ -64,19 +72,26 @@ function mount(route: Route) {
     });
   }
   function sync(next: Route) {
+    route = next;
     layout();
     if (!connected) return;
     const rows = inbox(next);
-    const fingerprint = rows
-      .map((row) => row.id + ":" + row.wire.length)
-      .join("|");
+    const anchors = next.opaque
+      ? next.rows.slice(-160).map((row) => row.id)
+      : [];
+    const fingerprint =
+      anchors.join(",") +
+      ";" +
+      rows.map((row) => row.id + ":" + row.wire.length).join("|");
     if (previous !== fingerprint) {
       previous = fingerprint;
-      port1.postMessage({ rows });
+      port1.postMessage({ rows, anchors });
     }
   }
   port1.onmessage = async ({ data }) => {
     if (data.mode === "panel" || data.mode === "bar") {
+      clearTimeout(readyTimer);
+      notice.remove();
       mode = data.mode;
       if (mode === "panel" && route.footer.contains(document.activeElement))
         frame.focus();
@@ -103,7 +118,7 @@ function mount(route: Route) {
       )
         return;
       frame.contentWindow?.postMessage(
-        { token, chat: route.chat },
+        { token, chat: route.chat, opaque: route.opaque },
         new URL(frame.src).origin,
         [port2],
       );
@@ -118,9 +133,13 @@ function mount(route: Route) {
   resize.observe(route.root);
   resize.observe(route.footer);
   return {
-    route,
+    get route() {
+      return route;
+    },
     sync,
     dispose() {
+      clearTimeout(readyTimer);
+      notice.remove();
       listeners.abort();
       resize.disconnect();
       port1.close();
@@ -129,25 +148,41 @@ function mount(route: Route) {
   };
 }
 
+const notice = document.createElement("div");
+notice.setAttribute("role", "status");
+notice.style.cssText =
+  "position:fixed;z-index:1000;padding:9px 14px;font:14px/20px system-ui;color:white;background:#394b50;border-radius:6px;pointer-events:none";
+function statusNotice(root: HTMLElement, reason: string) {
+  const rect = root.getBoundingClientRect();
+  notice.style.right = Math.max(12, innerWidth - rect.right + 12) + "px";
+  notice.style.bottom = Math.max(12, innerHeight - rect.bottom + 86) + "px";
+  const message = "SecureChat: " + reason;
+  if (notice.textContent !== message) notice.textContent = message;
+  if (!notice.isConnected) document.body.append(notice);
+}
 let mounted: ReturnType<typeof mount> | undefined;
 function scan() {
-  const route = active();
+  const route = inspect();
   if (
     mounted &&
-    (!route ||
-      mounted.route.root !== route.root ||
-      mounted.route.footer !== route.footer ||
-      mounted.route.header !== route.header ||
-      mounted.route.chat.address !== route.chat.address ||
-      mounted.route.chat.title !== route.chat.title)
+    (!route || !("chat" in route) || !sameConversation(mounted.route, route))
   ) {
     mounted.dispose();
     mounted = undefined;
   }
-  if (route) {
-    mounted ??= mount(route);
-    mounted.sync(route);
+  if (!route) {
+    notice.remove();
+    return;
   }
+  if ("reason" in route) {
+    statusNotice(route.root, route.reason);
+    return;
+  }
+  if (!mounted) {
+    notice.remove();
+    mounted = mount(route);
+  }
+  mounted.sync(route);
 }
 let scheduled = false;
 function refresh() {
@@ -164,7 +199,7 @@ new MutationObserver(refresh).observe(document.body, {
   childList: true,
   characterData: true,
   attributes: true,
-  attributeFilter: ["data-id", "title"],
+  attributeFilter: ["data-id", "data-testid", "aria-label", "title"],
 });
 window.addEventListener("storage", refresh);
 window.addEventListener("resize", refresh);

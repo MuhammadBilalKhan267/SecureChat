@@ -37,11 +37,11 @@ async function authorize(event: MessageEvent) {
   )
     return;
   window.removeEventListener("message", authorize);
-  connect(event.data.chat, event.ports[0]!);
+  connect(event.data.chat, event.ports[0]!, event.data.opaque);
 }
 window.addEventListener("message", authorize);
 
-function connect(chat: Chat, port: MessagePort) {
+function connect(chat: Chat, port: MessagePort, opaque: boolean) {
   let collapsed = false,
     details = false;
   let ask: Action | undefined;
@@ -69,7 +69,7 @@ function connect(chat: Chat, port: MessagePort) {
   const timeline = el("section", "timeline");
   timeline.setAttribute("role", "log");
   timeline.setAttribute("aria-label", "Secure messages");
-  const run = controller(chat, port, draw);
+  const run = controller(chat, port, draw, opaque);
   function execute(cmd: Action) {
     ask = undefined;
     localError = "";

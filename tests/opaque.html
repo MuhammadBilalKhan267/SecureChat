@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Standalone ID transport</title>
+  <style>
+    body {
+      margin: 0;
+      font: 16px system-ui;
+    }
+    #main {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    header,
+    footer {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      padding: 18px;
+      background: white;
+    }
+    button {
+      font: inherit;
+      border: 0;
+      background: none;
+    }
+    #messages {
+      flex: 1;
+      overflow: auto;
+      background: #faf7f4;
+      overflow-wrap: anywhere;
+      padding: 16px;
+    }
+    [data-id] {
+      background: #d5f7c9;
+      border-radius: 6px;
+      margin: 12px 0 0 auto;
+      width: fit-content;
+      padding: 10px;
+    }
+    [contenteditable] {
+      flex: 1;
+      padding: 10px;
+      border: 1px solid #bbb;
+      border-radius: 18px;
+    }
+  </style>
+  <div id="main" data-testid="conversation-panel-wrapper">
+    <header data-testid="conversation-header">
+      <button
+        data-testid="conversation-info-header-button"
+        title="Contact info"
+        aria-label="Contact info"
+      >
+        <span dir="auto" data-testid="conversation-info-header-chat-title"
+          >Example</span
+        >
+      </button>
+    </header>
+    <div data-testid="conversation-panel-messages" id="messages">
+      <div
+        data-id="ABCD000000000000000001"
+        data-testid="conv-msg-ABCD000000000000000001"
+      >
+        <div data-testid="msg-container">
+          <span data-testid="tail-out" data-icon="tail-out"></span>
+          <span aria-label="You:"></span>
+          <div data-pre-plain-text="[10:30] Example: ">
+            <span dir="ltr" data-testid="selectable-text"
+              ><span>Ordinary message</span></span
+            >
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer>
+      <div
+        data-testid="conversation-compose-box-input"
+        contenteditable="true"
+        role="textbox"
+        data-lexical-editor="true"
+      >
+        <p><br /></p>
+      </div>
+      <button aria-label="Send"><span data-icon="send">Send</span></button>
+    </footer>
+  </div>
+  <script>
+    const recent = sessionStorage.getItem("recent");
+    if (!recent)
+      localStorage.setItem("last-wid-md", JSON.stringify("10001:2@c.us"));
+    const initial = document.querySelector("[data-id]");
+    if (recent) {
+      initial.dataset.id = recent;
+      initial.dataset.testid = "conv-msg-" + recent;
+    }
+    const draft = document.querySelector("[contenteditable]");
+    // Lexical renders an empty paragraph without HTML indentation text nodes.
+    draft.replaceChildren(draft.querySelector("p"));
+    document.querySelector("footer button").onclick = () => {
+      const row = initial.cloneNode(true);
+      row.removeAttribute("relayed");
+      row.dataset.id = crypto.randomUUID().replaceAll("-", "").toUpperCase();
+      row.dataset.testid = "conv-msg-" + row.dataset.id;
+      row.querySelector('[data-testid="selectable-text"]').textContent =
+        draft.textContent;
+      document.querySelector("#messages").append(row);
+      draft.replaceChildren();
+    };
+  </script>
+</html>

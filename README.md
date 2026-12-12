@@ -32,7 +32,8 @@ Other clients see encoded control traffic and ciphertext. Message timing, sizes 
 
 ## Recovery
 
-- **No button**. The adapter needs a readable account identifier, a consistent chat ID in rendered messages, a header and a footer. Empty chats and unsupported DOM layouts can lack these. Never type a secret into the native editor to test encryption.
+- **No button**. Reload SecureChat in `chrome://extensions`, then refresh the WhatsApp Web tab. Open a conversation with a visible message. The launcher sits above the composer on the right. If SecureChat shows a status instead, report only that short message. Keep page source and browser storage private.
+- **Chat ID or account warning**. The extension cannot safely associate this view with a local session. Reopen the conversation. On layouts with standalone message IDs, the adapter recognizes English contact and group info labels and needs at least one previously associated message to recover a session. Load recent history if an existing session looks new. Never test encryption by typing secrets in the native editor.
 - **Delivery paused**. Minimize the panel and check for an existing draft or connection issue. Return to the same chat and select **Retry**. The outbox retains the original encoded frames. An ambiguous delivery can produce duplicate WhatsApp rows.
 - **Identity changed**. Stop if the change was unexpected. Confirm independently who controls the account before approving a new identity. A malicious first exchange can defeat automatic trust.
 - **Missing updates**. Load older rows in ordinary WhatsApp and reopen the panel. If the necessary messages have expired or the session cannot recover, coordinate a new session. Each device must end the old conversation locally. This erases its local chat history and session state. The owner should issue a fresh invitation.

@@ -58,6 +58,44 @@ export async function getProfile() {
   return load<Profile>("profile");
 }
 
+// Only the extension can resolve local record addresses. Remember a bounded
+// window of message IDs per conversation. Never merge two known histories.
+type Binding = { address: string; anchors: string[] };
+export async function bindRows(
+  scope: string,
+  ids: string[],
+  expected?: string,
+) {
+  if (!ids.length || ids.length > 160)
+    throw Error("Missing conversation anchors");
+  return navigator.locks.request("securechat", async () => {
+    const name = "routes/" + locationKey(scope);
+    const records = (await load<Binding[]>(name)) ?? [];
+    const anchors = ids.map(locationKey);
+    const visible = new Set(anchors);
+    const matches = records.filter((record) =>
+      record.anchors.some((key) => visible.has(key)),
+    );
+    const known = matches[0];
+    if (matches.length > 1 || (expected && known?.address !== expected))
+      throw Error("Conflicting conversation anchors");
+    if (known && anchors.every((key) => known.anchors.includes(key)))
+      return known.address;
+    const binding = known ?? {
+      address: scope + "/" + crypto.randomUUID(),
+      anchors: [],
+    };
+    binding.anchors = [
+      ...binding.anchors.filter((key) => !visible.has(key)),
+      ...anchors,
+    ].slice(-320);
+    if (!known) records.push(binding);
+    const { db } = await (connection ??= connect());
+    await db.put("records", await write(name, records), name);
+    return binding.address;
+  });
+}
+
 export async function restore(profile: Profile) {
   await navigator.locks.request("securechat", async () => {
     const { db } = await (connection ??= connect());
