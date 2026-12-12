@@ -1,5 +1,6 @@
 import {
   act,
+  canReceive,
   initial,
   receive,
   view,
@@ -137,11 +138,16 @@ export function controller(
           applied = true;
           await flush();
         }
-        if (!state.outbox.length) {
+        if (rows.length) {
           const packets = assemble(rows);
           let changed = false;
           for (const packet of packets) {
-            if (state.seen.includes(packet.id)) continue;
+            if (
+              state.seen.includes(packet.id) ||
+              !canReceive(state, packet.packet)
+            )
+              continue;
+            const previousHead = state.outbox[0];
             // Never continue from partially mutated state on a malformed packet.
             const next = structuredClone(state);
             const draft = { id: profile.id, pins: { ...profile.pins } };
@@ -161,7 +167,7 @@ export function controller(
             }
             state.seen = [...state.seen, packet.id].slice(-512);
             changed = true;
-            if (state.outbox.length) {
+            if (state.outbox.length && previousHead !== state.outbox[0]) {
               await persist();
               changed = false;
               await flush();

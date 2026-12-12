@@ -22,7 +22,7 @@ Rebuild after changing source files. Reload the unpacked extension, then reload 
 
 ## Start a conversation
 
-Open an existing conversation that has a visible message history. Select **Start secure chat**. The recipient opens the same chat and selects **Accept**. Keep both Web tabs on that conversation until the secure composer appears. Setup messages are visible to other clients.
+Open an existing conversation that has a visible message history. Only one person needs to select **Start secure chat**. The recipient opens the same chat and selects **Accept** or **Decline** on the verified invitation. Keep both Web tabs on that conversation until the secure composer appears. Setup messages are visible to other clients.
 
 In groups, each participant accepts the invitation and the creator approves each request. Check the names in **Members** before sending. The owner can invite again, rotate keys or remove a member. SecureChat supports up to 16 identities including the owner. The owner must remove departed WhatsApp members separately, before sending any more sensitive messages.
 
@@ -34,7 +34,9 @@ Other clients see encoded control traffic and ciphertext. Message timing, sizes 
 
 - **No button**. Reload SecureChat in `chrome://extensions`, then refresh the WhatsApp Web tab. Open a conversation with a visible message. The launcher sits above the composer on the right. If SecureChat shows a status instead, report only that short message. Keep page source and browser storage private.
 - **Chat ID or account warning**. The extension cannot safely associate this view with a local session. Reopen the conversation. On layouts with standalone message IDs, the adapter recognizes English contact and group info labels and needs at least one previously associated message to recover a session. Load recent history if an existing session looks new. Never test encryption by typing secrets in the native editor.
-- **Delivery paused**. Minimize the panel and check for an existing draft or connection issue. Return to the same chat and select **Retry**. The outbox retains the original encoded frames. An ambiguous delivery can produce duplicate WhatsApp rows.
+- **Waiting for a reply** or **Send unconfirmed**. SecureChat could not read back the full outgoing message. Check WhatsApp before retrying. If the invitation already appears there, have the recipient open the conversation and accept. Keep the setup messages in view and expand any collapsed SecureChat text. The extension rechecks visible outgoing copies without resending them.
+- **Delivery paused**. Minimize the panel and check for an existing draft or connection issue. If the message is absent, return to the same chat and select **Retry**. The outbox retains the original encoded frames. An ambiguous delivery can produce duplicate WhatsApp rows.
+- **Both people pressed Start**. In a direct chat, the earlier signed invitation takes priority during initial setup. One person should see **Accept**. If the two devices are still stuck in initial setup, cancel setup on both devices and have only one person start again. Canceling setup leaves existing WhatsApp messages in place.
 - **Identity changed**. Stop if the change was unexpected. Confirm independently who controls the account before approving a new identity. A malicious first exchange can defeat automatic trust.
 - **Missing updates**. Load older rows in ordinary WhatsApp and reopen the panel. If the necessary messages have expired or the session cannot recover, coordinate a new session. Each device must end the old conversation locally. This erases its local chat history and session state. The owner should issue a fresh invitation.
 - **New profile**. Use the toolbar action to download an encrypted identity backup. Store the file and a long, unique passphrase separately. Restore only into an empty profile. Start new sessions and retire the old profile. A lost passphrase or deleted local history cannot be recovered.

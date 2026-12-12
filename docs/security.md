@@ -27,7 +27,7 @@ Titles never select keys. No overlap can create a fresh, unpinned record even fo
 ## Invitation and membership
 
 1. The creator signs the protocol label, invitation type, mode, room, creation time and public key. The invitation expires after seven days. Receivers allow five minutes of future clock skew.
-2. The accepting client generates a fresh signed MLS KeyPackage for that room. It retains the private half until the Welcome is processed or the invitation is abandoned.
+2. If two direct invitations cross before either has a member or pending approval, the earlier signed creation time wins. The lower room ID breaks ties. The client that yields still requires explicit acceptance. This ordering resolves collisions and does not establish identity. The accepting client generates a fresh signed MLS KeyPackage for that room. It retains the private half until the Welcome is processed or the invitation is abandoned.
 3. The creator checks the package and room credential. Direct chats accept the first valid response automatically unless a saved pin differs. Groups require owner approval. First use has no independent identity check. A substituted identity or relayed invitation can misbind a chat.
 4. The creator commits the addition and sends the encrypted MLS commit and Welcome. The joining client checks the room, its own key and the creator at leaf zero. The public outer routing fields are hints. MLS authenticates the inner content.
 5. The owner serializes changes. Clients reject other committers, standalone proposals, public traffic in place of private MLS messages, owner removal, unsupported proposal sets and oversize groups. The roster counts SecureChat identities. It does not attest to a person's name, phone number or current WhatsApp membership.
@@ -43,6 +43,8 @@ An MLS application message consumes a new generation. Additions, removals and ex
 The DOM adapter considers the latest 160 rendered rows, capped at three million input characters. It expands recognized collapsed SC1 captions. A packet can span nine frames of 44,000 payload characters each. Parts must be available in the rendered window together. Virtualization, message truncation, filtering, deletion or reordered commits can prevent recovery. Long ciphertext, including the overhead of post-quantum signatures, is a transport and usability risk.
 
 The controller locks per extension origin with Web Locks, persists the updated state and exact outgoing frames atomically, then hands frames to the adapter. A matching outgoing row acknowledges local submission only. There is no server or peer receipt protocol. The adapter refuses to replace unrelated drafts and checks the destination again before clicking Send. DOM changes can still race the click. Retry uses queued bytes. A missing echo can cause duplicates. Restoring snapshots of the browser profile can roll back ratchet state and cause key reuse. Never clone a live profile.
+
+The controller reconciles visible outgoing frames in queue order, including after reload. The reader joins split text nodes and ignores display whitespace and direction marks before matching complete frames. A validated KeyPackage bound to the initial invitation can advance the creator's setup even if the invitation echo never appeared. A valid Welcome for the recipient's pending package can likewise complete joining. Other queued sends, including later membership changes, still require the outgoing frame to be confirmed. Canceling an unanswered setup discards only the local setup state and its queued frames.
 
 ## Storage and backups
 

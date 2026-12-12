@@ -347,3 +347,39 @@ test("a delayed outgoing bubble releases the saved invitation once without a ret
   await expect(ui.getByText("Invitation sent")).toBeVisible();
   await expect(page.locator('[data-id^="true_"]')).toHaveCount(1);
 });
+
+test("acceptance completes setup when neither profile sees its own first outgoing bubble", async () => {
+  const owner = await launch(),
+    peer = await launch();
+  for (const { page } of [owner, peer]) {
+    await page.evaluate(() => {
+      const send = document.querySelector("footer button")!;
+      send.addEventListener(
+        "click",
+        (event) => {
+          event.stopImmediatePropagation();
+          const draft = document.querySelector("[contenteditable]")!;
+          const row = document.createElement("div");
+          row.dataset.id = "true_12002@c.us_unexpanded";
+          // The relay has the full payload, but the rendered row lacks the text selector.
+          row.textContent = draft.textContent;
+          draft.replaceChildren();
+          document.querySelector("#messages")!.append(row);
+        },
+        { capture: true, once: true },
+      );
+    });
+  }
+  await owner.ui.getByRole("button", { name: "Start secure chat" }).click();
+  await expect(owner.ui.getByText("Waiting for a reply")).toBeVisible();
+  await relay(owner.page, peer.page);
+  await expect(peer.ui.getByRole("button", { name: "Decline" })).toBeVisible();
+  await expect(peer.page.locator('[data-id^="true_"]')).toHaveCount(0);
+  await peer.ui.getByRole("button", { name: "Accept" }).click();
+  await expect(peer.ui.getByText("Waiting for a reply")).toBeVisible();
+  await relay(peer.page, owner.page);
+  await expect(owner.ui.getByText("Secure chat started")).toBeVisible();
+  await relay(owner.page, peer.page);
+  await expect(peer.ui.getByRole("textbox")).toBeVisible();
+  await expect(peer.page.locator('[data-id^="true_"]')).toHaveCount(1);
+});

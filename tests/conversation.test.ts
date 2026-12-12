@@ -18,18 +18,24 @@ function fixture(mode: Chat["mode"]) {
   return async (label: string) => {
     const state = initial();
     const profile = { id: await identity(), pins: {} };
+    const outgoing = () =>
+      state.outbox.map((wire) => ({
+        id: crypto.randomUUID(),
+        author: label,
+        label,
+        wire,
+      }));
     return {
       profile,
       state,
       view: () => view(state, profile, chat),
       act: (cmd: Command) => act(state, profile, chat, cmd, now),
-      take: () =>
-        state.outbox.splice(0).map((wire) => ({
-          id: crypto.randomUUID(),
-          author: label,
-          label,
-          wire,
-        })),
+      outgoing,
+      take: () => {
+        const rows = outgoing();
+        state.outbox = [];
+        return rows;
+      },
       async deliver(rows: Row[]) {
         const messages = assemble(rows);
         assert.ok(messages.length > 0);
@@ -39,6 +45,59 @@ function fixture(mode: Chat["mode"]) {
     };
   };
 }
+
+test("crossed direct invitations converge with consent and preserve an active session", async () => {
+  const client = fixture("direct");
+  const a = await client("Alice"),
+    b = await client("Bob");
+  await a.act({ type: "start" });
+  await b.act({ type: "start" });
+  const left = a.outgoing(),
+    right = b.outgoing();
+  await a.deliver(right);
+  await b.deliver(left);
+  const [owner, peer] = a.view().invite ? ([b, a] as const) : ([a, b] as const);
+  assert.equal(owner.view().invite, null);
+  assert.ok(peer.view().invite);
+  assert.equal(peer.view().pending, 0);
+  assert.equal(owner.view().pending, 1);
+  assert.equal(peer.view().room, owner.view().room);
+  await peer.act({ type: "accept" });
+  const request = peer.outgoing();
+  const packet = assemble(request)[0]!.packet;
+  assert.equal(packet.type, "request");
+  const invalid = frames({ ...packet, request: b64(new Uint8Array(32)) });
+  const pending = owner.state.outbox.slice();
+  await assert.rejects(owner.deliver([{ ...request[0]!, wire: invalid[0]! }]));
+  assert.deepEqual(owner.state.outbox, pending);
+  await owner.deliver(request);
+  const welcome = owner.take();
+  assert.equal(assemble(welcome)[0]!.packet.type, "change");
+  await peer.deliver(welcome);
+  assert.equal(peer.view().pending, 0);
+  assert.equal(peer.view().members.length, 2);
+  await peer.act({ type: "send", content: { text: "queued" } });
+  const saved = peer.state.outbox.slice();
+  await assert.rejects(peer.act({ type: "close" }));
+  await assert.rejects(peer.deliver(left));
+  assert.deepEqual(peer.state.outbox, saved);
+});
+
+test("canceling unconfirmed setup clears only the setup queue and a fresh invitation can be accepted", async () => {
+  const client = fixture("direct");
+  const a = await client("Alice"),
+    b = await client("Bob");
+  await a.act({ type: "start" });
+  await b.deliver(a.take());
+  await b.act({ type: "accept" });
+  await b.act({ type: "close" });
+  assert.equal(b.view().pending, 0);
+  assert.equal(b.view().stage, "idle");
+  await a.act({ type: "close" });
+  await a.act({ type: "start" });
+  await b.deliver(a.take());
+  assert.ok(b.view().invite);
+});
 
 test("one acceptance opens a chat, a changed peer instead requires an explicit decision", async () => {
   const client = fixture("direct");

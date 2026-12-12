@@ -450,19 +450,20 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         banner.prepend(icon(TriangleAlert));
         main.append(banner);
       }
-      if (m.pending) {
+      if (m.pending && !ask) {
         const unconfirmed = screen.outcome !== "blocked";
-        const setup =
-          m.stage === "joining" || (m.stage === "joined" && m.epoch === "0");
         center(
           unconfirmed
-            ? setup
+            ? m.setup
               ? "Waiting for a reply"
               : "Send unconfirmed"
             : "Delivery paused",
           unconfirmed
             ? "SecureChat could not confirm the outgoing message. Check WhatsApp before retrying to avoid sending it twice."
             : "Check the WhatsApp draft and connection. Your message is still queued.",
+          ...(m.setup
+            ? [button("Cancel setup", () => confirm({ type: "close" }))]
+            : []),
           button(
             "Retry",
             () => execute({ type: "retry" }),
@@ -473,16 +474,26 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
       } else if (ask) {
         const cmd = ask;
         center(
-          cmd.type === "remove" ? "Remove this member?" : "End on this device?",
+          cmd.type === "remove"
+            ? "Remove this member?"
+            : m.setup
+              ? "Cancel setup?"
+              : "End on this device?",
           cmd.type === "remove"
             ? "New messages will use fresh keys. Past copies remain accessible."
-            : "Local conversation history and session keys will be erased. Other devices are unaffected.",
+            : m.setup
+              ? "This stops setup on this device. Invitations already sent will remain in WhatsApp."
+              : "Local conversation history and session keys will be erased. Other devices are unaffected.",
           button("Cancel", () => {
             ask = undefined;
             redraw();
           }),
           button(
-            cmd.type === "remove" ? "Remove" : "End locally",
+            cmd.type === "remove"
+              ? "Remove"
+              : m.setup
+                ? "Cancel setup"
+                : "End locally",
             () => execute(cmd),
             undefined,
             "danger",

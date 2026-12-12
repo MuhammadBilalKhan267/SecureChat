@@ -118,6 +118,38 @@ function enqueue(state: Conversation, p: Packet) {
 }
 
 type Joined = Extract<Stage, { kind: "joined" }>;
+
+// Before the first commit there is no message history or membership update
+// to discard. All later epochs must preserve their durable outbox.
+function creating(state: Conversation): boolean {
+  return (
+    state.stage.kind === "joined" &&
+    read(state.stage.session).groupContext.epoch === 0n
+  );
+}
+
+function settingUp(state: Conversation) {
+  return state.stage.kind === "joining" || creating(state);
+}
+
+export function canReceive(state: Conversation, packet: Packet) {
+  if (!state.outbox.length) return true;
+  const stage = state.stage;
+  if (stage.kind === "joining")
+    return packet.type === "change" && packet.room === stage.offer.invite.room;
+  if (stage.kind !== "joined" || !creating(state)) return false;
+  return (
+    (packet.type === "request" && packet.room === stage.session.room) ||
+    (packet.type === "invite" &&
+      stage.session.mode === "direct" &&
+      !state.requests.length)
+  );
+}
+
+function earlier(a: Invite, b: Invite) {
+  return a.created < b.created || (a.created === b.created && a.room < b.room);
+}
+
 async function rekey(
   state: Conversation,
   active: Joined,
@@ -161,8 +193,11 @@ export async function act(
   now: number,
 ) {
   const current = state.stage;
-  ensure(!state.outbox.length);
+  ensure(
+    !state.outbox.length || (command.type === "close" && settingUp(state)),
+  );
   if (command.type === "close" || command.type === "decline") {
+    state.outbox = [];
     const room =
       current.kind === "joined"
         ? current.session.room
@@ -260,11 +295,26 @@ export async function receive(
 ) {
   const { packet, author, label } = incoming;
   const stage = state.stage;
-  ensure(!state.outbox.length);
+  ensure(canReceive(state, packet));
   if (packet.type === "invite") {
-    if (stage.kind !== "idle" || state.declined.includes(packet.room)) return;
+    if (state.declined.includes(packet.room)) return;
+    // Both peers may have pressed Start before the other invite was visible.
+    // Resolve the collision identically on both devices, then require consent.
+    if (
+      stage.kind !== "idle" &&
+      !(
+        stage.kind === "joined" &&
+        chat.mode === "direct" &&
+        !state.requests.length &&
+        creating(state) &&
+        packet.room !== stage.session.room &&
+        earlier(packet, stage.invite)
+      )
+    )
+      return;
     const key = await verifyInvitation(packet, chat.mode, now);
     ensure(key !== myKey(profile));
+    state.outbox = [];
     state.stage = {
       kind: "offered",
       offer: { invite: packet, author, label, key },
@@ -286,6 +336,8 @@ export async function receive(
       stage.ticket,
       packet.welcome,
     );
+    // A validated Welcome proves the owner received our one-use KeyPackage.
+    state.outbox = [];
     pin(state, profile, chat, offer);
     state.stage = { kind: "joined", session, invite: offer.invite };
     return;
@@ -311,6 +363,8 @@ export async function receive(
     )
       return;
     await checkRequest(session, packet.request);
+    // A validated room-bound request confirms the initial invitation.
+    state.outbox = [];
     const candidate = { request: packet.request, author, label, key };
     if (chat.mode === "direct" && !pinChanged(profile, chat, candidate)) {
       await admit(state, stage, profile, chat, candidate, now);
@@ -368,6 +422,7 @@ export function view(state: Conversation, profile: Profile, chat: Chat) {
       changed: pinChanged(profile, chat, peer),
     })),
     pending: state.outbox.length,
+    setup: settingUp(state),
   };
 }
 export type View = ReturnType<typeof view>;
