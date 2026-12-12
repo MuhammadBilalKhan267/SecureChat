@@ -57,11 +57,21 @@ export function active() {
 }
 export type Route = NonNullable<ReturnType<typeof active>>;
 
+const expanded = new WeakSet<HTMLElement>();
 export function wireText(element: HTMLElement) {
   const parts = Array.from(
     element.querySelectorAll<HTMLElement>(s.body),
   ).filter((part) => !part.closest(s.quoted));
-  return parts.at(-1)?.textContent?.trim() ?? "";
+  const value = parts.at(-1)?.textContent?.trim() ?? "";
+  if (value.startsWith("SC1.")) {
+    const expand = element.querySelector<HTMLElement>(s.expand);
+    if (expand && !expanded.has(expand) && !expand.closest(s.quoted)) {
+      expanded.add(expand);
+      expand.click();
+      return "";
+    }
+  }
+  return value;
 }
 export function inbox(route: Route) {
   const rows: Row[] = [];

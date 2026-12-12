@@ -1,6 +1,9 @@
 import test from "node:test";
+import { frames } from "../src/protocol/transport.ts";
+
 import assert from "node:assert/strict";
 import {
+  groupLimit,
   identity,
   ticket,
   start,
@@ -13,6 +16,29 @@ import {
 import { b64, bytes, utf8 } from "../src/protocol/codec.ts";
 
 const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
+test("the final available group seat fits the wire budget, and the next admission fails", async () => {
+  const room = random();
+  let session = await start(room, await identity(), "group");
+  for (let seat = 1; seat < groupLimit; seat++) {
+    const local = await ticket(room, await identity());
+    const result = await change(session, { add: local.request });
+    const joined = await enter(session, local, result.welcome!);
+    assert.equal(roster(joined).length, seat + 1);
+    assert.ok(
+      frames({
+        type: "change",
+        room,
+        target: roster(joined)[seat]!.key,
+        commit: result.commit,
+        welcome: result.welcome,
+      }).length <= 9,
+    );
+    session = result.session;
+  }
+  await assert.rejects(
+    change(session, { add: (await ticket(room, await identity())).request }),
+  );
+});
 test("direct peers decrypt out of order once and reject tampering, outsiders and excess members", async () => {
   const room = random(),
     alice = await start(room, await identity(), "direct");

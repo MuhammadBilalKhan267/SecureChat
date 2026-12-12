@@ -42,7 +42,12 @@ export async function deliver(route: Route, wire: string) {
     target.focus({ preventScroll: true });
     if (editor(current(route)) !== target || draft(target) !== "")
       throw Error("Composer changed");
-    document.execCommand("insertText", false, wire);
+    try {
+      document.execCommand("insertText", false, wire);
+    } finally {
+      // Do not leave the native editor focused while waiting for React.
+      target.blur();
+    }
   }
   await until(1800, () => {
     const next = current(route);

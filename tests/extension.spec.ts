@@ -71,9 +71,15 @@ async function relay(from: Page, to: Page, peer?: string) {
           row.dataset.prePlainText =
             "[12:35] " + (peer === "991" ? "Pia Ahmed" : "Ravi Lee") + ": ";
         const text = document.createElement("span");
-        text.className = "selectable-text";
-        text.textContent = wire;
-        row.append(text);
+        text.dataset.testid = "selectable-text";
+        text.textContent = wire.slice(0, 800);
+        const expand = document.createElement("button");
+        expand.dataset.testid = "caption-read-more-button";
+        expand.onclick = () => {
+          text.textContent = wire;
+          expand.remove();
+        };
+        row.append(text, expand);
         document.querySelector("#messages")!.append(row);
       }
     },
@@ -89,6 +95,9 @@ test("unpacked extension exchanges only ciphertext and recovers from a blocked c
   await expect(start).toBeVisible();
   await start.click();
   await expect(a.ui.getByText("Invitation sent")).toBeVisible();
+  await a.page.locator("[contenteditable]").focus();
+  await a.page.keyboard.type("must stay out");
+  await expect(a.page.locator("[contenteditable]")).toBeEmpty();
   await relay(a.page, b.page);
   await expect(b.ui.getByText("Secure chat invitation")).toBeVisible();
   await b.page.screenshot({ path: info.outputPath("invitation.png") });

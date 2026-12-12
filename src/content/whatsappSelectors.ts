@@ -8,7 +8,8 @@ export const selectors = {
   send: '[data-icon="send"], [data-icon="wds-ic-send-filled"], [data-testid="send"]',
   button: 'button, [role="button"]',
   row: "[data-id]",
-  body: 'span.selectable-text, [data-testid="msg-text"]',
+  body: 'span.selectable-text, [data-testid="selectable-text"], [data-testid="msg-text"]',
+  expand: '[data-testid="caption-read-more-button"]',
   metadata: "[data-pre-plain-text]",
   quoted:
     '[data-testid="quoted-message"], [data-testid="quoted-msg"], [data-testid="quoted-msg-container"]',

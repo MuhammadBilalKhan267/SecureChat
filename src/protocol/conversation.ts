@@ -169,7 +169,8 @@ export async function act(
         : current.kind === "offered" || current.kind === "joining"
           ? current.offer.invite.room
           : null;
-    if (room) state.declined = [...state.declined, room].slice(-64);
+    if (room && chat.mode === "direct")
+      state.declined = [...state.declined, room].slice(-64);
     state.stage = { kind: "idle" };
     state.entries = [];
     state.labels = {};

@@ -12,6 +12,40 @@ function mount(route: Route) {
   let previous = "";
   let busy = false;
   let connected = false;
+  // The native editor stays mounted behind the secure conversation. Prevent
+  // trusted user input from reaching it, including during a send or a retry.
+  function preventNativeInput(event: Event) {
+    if (
+      mode !== "panel" ||
+      !event.isTrusted ||
+      !(event.target instanceof Node) ||
+      !route.footer.contains(event.target)
+    )
+      return;
+    if (event instanceof KeyboardEvent && event.key === "Tab") return;
+    if (
+      event instanceof InputEvent &&
+      busy &&
+      event.inputType === "insertText" &&
+      event.data?.startsWith("SC1.")
+    )
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  const listeners = new AbortController();
+  for (const type of [
+    "keydown",
+    "beforeinput",
+    "paste",
+    "drop",
+    "compositionstart",
+  ]) {
+    window.addEventListener(type, preventNativeInput, {
+      capture: true,
+      signal: listeners.signal,
+    });
+  }
   function layout() {
     const rect = route.root.getBoundingClientRect();
     const top = route.header.getBoundingClientRect().bottom;
@@ -44,6 +78,8 @@ function mount(route: Route) {
   port1.onmessage = async ({ data }) => {
     if (data.mode === "panel" || data.mode === "bar") {
       mode = data.mode;
+      if (mode === "panel" && route.footer.contains(document.activeElement))
+        frame.focus();
       layout();
     } else if (typeof data.wire === "string" && !busy) {
       busy = true;
@@ -85,6 +121,7 @@ function mount(route: Route) {
     route,
     sync,
     dispose() {
+      listeners.abort();
       resize.disconnect();
       port1.close();
       frame.remove();
