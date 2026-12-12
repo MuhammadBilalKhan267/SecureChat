@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SecureChat | Identity</title>
+    <link rel="stylesheet" href="base.css" />
+    <link rel="stylesheet" href="settings.css" />
+    <script src="settings.js" defer></script>
+  </head>
+  <body>
+    <header><strong>SecureChat</strong></header>
+    <main>
+      <h1>Identity backup</h1>
+      <p id="intro"></p>
+      <form hidden>
+        <label id="picker"
+          >Backup file<input type="file" accept=".scbackup"
+        /></label>
+        <label
+          >Backup passphrase<input
+            type="password"
+            required
+            minlength="16"
+            maxlength="256"
+            autocomplete="off"
+            placeholder="At least 16 characters"
+        /></label>
+        <label id="repeat"
+          >Confirm passphrase<input
+            type="password"
+            minlength="16"
+            maxlength="256"
+            autocomplete="off"
+        /></label>
+        <button class="primary"></button>
+      </form>
+      <p role="status"></p>
+      <section>
+        <h2>What travels with you</h2>
+        <p>
+          The encrypted file contains your signing identity and trusted contact
+          keys. Previous messages, photos and active sessions stay on this
+          device. Start fresh chats after a restore.
+        </p>
+        <p>
+          Keep the file and a unique passphrase separately. Anyone with both can
+          impersonate you. SecureChat has no recovery service.
+        </p>
+      </section>
+      <section>
+        <h2>Device privacy</h2>
+        <p>
+          This experimental build trusts the first connection in each chat. Use
+          a separate browser profile for each account. Only the SecureChat
+          composer adds encryption. Ordinary WhatsApp messages are unaffected.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

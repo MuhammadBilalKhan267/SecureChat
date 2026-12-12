@@ -1,0 +1,53 @@
+:root {
+  background: var(--paper);
+}
+header {
+  padding: 16px max(22px, calc((100% - 520px) / 2));
+  font-size: 17px;
+}
+main {
+  max-width: 564px;
+  margin: 48px auto;
+  padding: 0 22px;
+}
+p {
+  margin-top: 10px;
+  line-height: 1.6;
+}
+form {
+  margin: 24px 0;
+}
+label {
+  display: block;
+  margin-bottom: 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+input {
+  display: block;
+  background: var(--wash);
+  font-weight: 400;
+  padding: 12px 14px;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  width: 100%;
+}
+section {
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+  margin-top: 24px;
+}
+h2 {
+  font-size: 17px;
+}
+[hidden] {
+  display: none;
+}
+[role="status"] {
+  font-weight: 600;
+  color: var(--accent);
+}
+[role="status"].warning {
+  color: var(--alarm);
+}

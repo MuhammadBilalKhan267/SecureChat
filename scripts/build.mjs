@@ -26,6 +26,13 @@ const result = await build({
     {
       name: "exclude-unused-mls-suites",
       setup(build) {
+        build.onResolve({ filter: /^(node:)?crypto$/ }, () => ({
+          path: "crypto",
+          namespace: "webcrypto",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "webcrypto" }, () => ({
+          contents: "export const webcrypto = globalThis.crypto",
+        }));
         build.onResolve(
           {
             filter:
