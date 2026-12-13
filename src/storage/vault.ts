@@ -1,6 +1,7 @@
 import { openDB, type DBSchema } from "idb";
 import { hash, utf8, text } from "../protocol/codec.ts";
 import { identity, type Identity } from "../protocol/session.ts";
+import type { Conversation } from "../protocol/conversation.ts";
 
 export type Profile = { id: Identity; pins: Record<string, string> };
 export const locationKey = (address: string) => hash(utf8.encode(address));
@@ -61,39 +62,74 @@ export async function getProfile() {
 // Only the extension can resolve local record addresses. Remember a bounded
 // window of message IDs per conversation. Never merge two known histories.
 type Binding = { address: string; anchors: string[] };
-export async function bindRows(
-  scope: string,
-  ids: string[],
-  expected?: string,
-) {
+export class RouteConflict extends Error {}
+
+// The old reader allocated an address even for a scroll window with no
+// session. It may have saved only replay IDs for packets it could not use.
+async function provisional(address: string) {
+  const state = await load<Conversation>("chat/" + locationKey(address));
+  return (
+    !state ||
+    (state.stage?.kind === "idle" &&
+      state.entries.length === 0 &&
+      state.outbox.length === 0 &&
+      state.declined.length === 0 &&
+      state.requests.length === 0 &&
+      !state.lastRotation &&
+      !state.sent &&
+      !Object.keys(state.labels).length)
+  );
+}
+
+async function resolveRows(scope: string, ids: string[], expected?: string) {
   if (!ids.length || ids.length > 160)
     throw Error("Missing conversation anchors");
-  return navigator.locks.request("securechat", async () => {
-    const name = "routes/" + locationKey(scope);
-    const records = (await load<Binding[]>(name)) ?? [];
-    const anchors = ids.map(locationKey);
-    const visible = new Set(anchors);
-    const matches = records.filter((record) =>
-      record.anchors.some((key) => visible.has(key)),
+  const name = "routes/" + locationKey(scope);
+  const records = (await load<Binding[]>(name)) ?? [];
+  let anchors = ids.map(locationKey);
+  const visible = new Set(anchors);
+  const matches = records.filter((record) =>
+    record.anchors.some((key) => visible.has(key)),
+  );
+  let known = matches[0];
+  if (expected && !matches.some((item) => item.address === expected))
+    throw new RouteConflict("Missing original conversation anchors");
+  if (matches.length > 1) {
+    // Resolve only a single durable record with its own visible anchors.
+    // Do not transfer any row IDs, pins, or state across addresses.
+    let saved: Binding | undefined;
+    for (const match of matches) {
+      if (await provisional(match.address)) continue;
+      if (saved) throw new RouteConflict("Multiple saved conversations");
+      saved = match;
+    }
+    known = saved ?? matches.find((match) => match.address === expected);
+    if (!known) throw new RouteConflict("Ambiguous conversation anchors");
+    const elsewhere = new Set(
+      matches.filter((m) => m !== known).flatMap((m) => m.anchors),
     );
-    const known = matches[0];
-    if (matches.length > 1 || (expected && known?.address !== expected))
-      throw Error("Conflicting conversation anchors");
-    if (known && anchors.every((key) => known.anchors.includes(key)))
-      return known.address;
-    const binding = known ?? {
-      address: scope + "/" + crypto.randomUUID(),
-      anchors: [],
-    };
-    binding.anchors = [
-      ...binding.anchors.filter((key) => !visible.has(key)),
-      ...anchors,
-    ].slice(-320);
-    if (!known) records.push(binding);
-    const { db } = await (connection ??= connect());
-    await db.put("records", await write(name, records), name);
-    return binding.address;
-  });
+    anchors = anchors.filter((anchor) => !elsewhere.has(anchor));
+  }
+  if (known && anchors.every((key) => known.anchors.includes(key)))
+    return known.address;
+  const binding = known ?? {
+    address: scope + "/" + crypto.randomUUID(),
+    anchors: [],
+  };
+  binding.anchors = [
+    ...binding.anchors.filter((key) => !visible.has(key)),
+    ...anchors,
+  ].slice(-320);
+  if (!known) records.push(binding);
+  const { db } = await (connection ??= connect());
+  await db.put("records", await write(name, records), name);
+  return binding.address;
+}
+
+export function bindRows(scope: string, ids: string[], expected?: string) {
+  return navigator.locks.request("securechat", () =>
+    resolveRows(scope, ids, expected),
+  );
 }
 
 export async function restore(profile: Profile) {
@@ -108,7 +144,12 @@ export async function restore(profile: Profile) {
 export async function transact<T, R>(
   address: string,
   init: () => T,
-  run: (state: T, profile: Profile, save: () => Promise<void>) => Promise<R>,
+  run: (
+    state: T,
+    profile: Profile,
+    save: () => Promise<void>,
+    verifyRows: (scope: string, ids: string[]) => Promise<void>,
+  ) => Promise<R>,
 ) {
   return navigator.locks.request("securechat", async () => {
     const name = "chat/" + locationKey(address);
@@ -130,6 +171,12 @@ export async function transact<T, R>(
       await tx.done;
       previous = snapshot;
     };
-    return run(state, profile, save);
+    // The outbox owns this lock through submission. Resolve intermediate
+    // windows here, without asking for the same lock a second time.
+    const verifyRows = async (scope: string, ids: string[]) => {
+      if ((await resolveRows(scope, ids, address)) !== address)
+        throw new RouteConflict("Conversation changed during delivery");
+    };
+    return run(state, profile, save, verifyRows);
   });
 }
