@@ -145,7 +145,7 @@ export function controller(
           unavailable(
             cause instanceof RouteConflict
               ? "Load recent messages"
-              : "Storage unavailable",
+              : "Can't open saved chats. Refresh the tab.",
           );
           return false;
         }
@@ -232,7 +232,7 @@ export function controller(
                   packet.packet.type === "welcome"
                 ) {
                   error =
-                    "A message could not be opened. Check for missing updates.";
+                    "Couldn't open a message. Scroll back in WhatsApp to load earlier messages.";
                   continue;
                 }
               }
@@ -251,10 +251,9 @@ export function controller(
         },
       );
     } catch {
-      error =
-        "SecureChat could not complete this action. Nothing was sent in plain text.";
+      error = "SecureChat couldn't finish. Check WhatsApp before trying again.";
       if (!displayed) {
-        unavailable("SecureChat unavailable");
+        unavailable("Refresh the tab to reopen SecureChat.");
       }
     } finally {
       if (command) busy = false;

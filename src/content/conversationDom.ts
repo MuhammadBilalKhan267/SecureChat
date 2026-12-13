@@ -113,14 +113,19 @@ export function inspect(): Route | Blocked | undefined {
   if (!root) return;
   const header = root.querySelector<HTMLElement>(s.header);
   const footer = root.querySelector<HTMLElement>(s.footer);
-  if (!header || !footer) return { root, reason: "Chat controls unavailable" };
+  if (!header || !footer)
+    return { root, reason: "Open a chat to get started." };
   const me = account();
-  if (!me) return { root, reason: "Account ID unavailable" };
+  if (!me)
+    return {
+      root,
+      reason: "Can't identify your account. Refresh WhatsApp Web.",
+    };
   const title = clean(
     header.querySelector<HTMLElement>(s.title)?.innerText ?? "",
   );
   if (!title)
-    return { root, reason: "Chat header unavailable", rendering: true };
+    return { root, reason: "Waiting for the chat to load.", rendering: true };
   const list = root.querySelector(s.messages) ?? root;
   const elements = Array.from(list.querySelectorAll<HTMLElement>(s.row)).filter(
     (e) => !e.closest(s.quoted),
@@ -136,7 +141,10 @@ export function inspect(): Route | Blocked | undefined {
       legacy.length !== elements.length ||
       legacy.some((row) => row.jid !== original.jid)
     )
-      return { root, reason: "Conflicting chat IDs" };
+      return {
+        root,
+        reason: "Can't identify this chat. Reopen it in WhatsApp.",
+      };
     return {
       root,
       header,
@@ -151,9 +159,13 @@ export function inspect(): Route | Blocked | undefined {
     };
   }
   if (!elements.length)
-    return { root, reason: "Load a message first", rendering: true };
+    return { root, reason: "Load a message first.", rendering: true };
   const mode = conversationMode(header);
-  if (!mode) return { root, reason: "Chat type unavailable" };
+  if (!mode)
+    return {
+      root,
+      reason: "Can't identify this chat. Try setting WhatsApp to English.",
+    };
   if (
     elements.some(
       (el) =>
@@ -163,7 +175,7 @@ export function inspect(): Route | Blocked | undefined {
         ),
     )
   )
-    return { root, reason: "Unsupported message IDs" };
+    return { root, reason: "This conversation isn't supported." };
   return {
     root,
     header,

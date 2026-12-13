@@ -247,9 +247,10 @@ function mount(route: Route) {
 const notice = document.createElement("div");
 notice.setAttribute("role", "status");
 notice.style.cssText =
-  "position:fixed;z-index:1000;padding:9px 14px;font:14px/20px system-ui;color:white;background:#394b50;border-radius:6px;pointer-events:none";
+  "position:fixed;z-index:1000;padding:9px 14px;font:14px/20px system-ui;color:white;background:#394b50;border-radius:6px;pointer-events:none;box-sizing:border-box";
 function statusNotice(root: HTMLElement, reason: string) {
   const rect = root.getBoundingClientRect();
+  notice.style.maxWidth = Math.max(0, rect.width - 24) + "px";
   notice.style.right = Math.max(12, innerWidth - rect.right + 12) + "px";
   notice.style.bottom = Math.max(12, innerHeight - rect.bottom + 86) + "px";
   const message = "SecureChat: " + reason;

@@ -27,9 +27,12 @@ const repeat = form.querySelector<HTMLInputElement>("#repeat input")!;
 async function setup() {
   ensure(self === top);
   const existing = await getProfile();
+  document.querySelector("h1")!.textContent = existing
+    ? "Back up your identity"
+    : "Restore your identity";
   document.querySelector("#intro")!.textContent = existing
-    ? "Your identity lives in this browser profile. Download an encrypted copy for a new device."
-    : "Start or accept a secure chat to create an identity, or restore one from a local file before you begin.";
+    ? "Choose a unique passphrase to encrypt your backup."
+    : "Restore a backup before starting a chat. If you're new to SecureChat, your first chat creates your identity automatically.";
   file.parentElement!.hidden = !!existing;
   file.required = !existing;
   repeat.parentElement!.hidden = !existing;
@@ -44,7 +47,7 @@ async function setup() {
     if (submit.disabled) return;
     status.className = "";
     if (existing && pass.value !== repeat.value) {
-      status.textContent = "The passphrases differ.";
+      status.textContent = "The passphrases don't match.";
       return;
     }
     submit.disabled = true;
@@ -64,7 +67,7 @@ async function setup() {
           "securechat-" + new Date().toISOString().slice(0, 10) + ".scbackup";
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-        status.textContent = "Backup prepared. Check your downloads.";
+        status.textContent = "Check your Downloads folder for the backup.";
       } else {
         const selected = file.files?.[0];
         ensure(selected && selected.size <= maxBackup);
@@ -81,8 +84,8 @@ async function setup() {
     } catch {
       status.className = "warning";
       status.textContent = existing
-        ? "Could not prepare a backup."
-        : "Check the file and passphrase. An existing identity cannot be overwritten.";
+        ? "Couldn't create the backup. Reopen Settings and try again."
+        : "Check the backup file and passphrase. You can only restore into a profile without a SecureChat identity.";
     } finally {
       form.reset();
       submit.disabled = false;
@@ -90,5 +93,6 @@ async function setup() {
   };
 }
 void setup().catch(() => {
-  status.textContent = "Local storage unavailable.";
+  status.textContent =
+    "Can't access this browser's storage. Reopen Settings and try again.";
 });

@@ -22,6 +22,14 @@ import { groupLimit } from "../protocol/session.ts";
 import { preparePhoto } from "./photo.ts";
 
 const main = document.querySelector("main")!;
+function showNotice(port: MessagePort, message: string) {
+  port.postMessage({ mode: "bar" });
+  main.className = "bar";
+  const notice = el("p", "banner route-warning", message);
+  notice.setAttribute("role", "status");
+  main.replaceChildren(notice);
+}
+
 async function authorize(event: MessageEvent) {
   if (
     event.source !== parent ||
@@ -40,11 +48,7 @@ async function authorize(event: MessageEvent) {
   // Older workers returned true on successful verification. Let that
   // sender display a recovery notice, never give it a new outbox frame.
   if (!matchesBuild(worker)) {
-    main.className = "bar";
-    const notice = el("p", "banner route-warning", reloadNotice);
-    notice.setAttribute("role", "status");
-    main.replaceChildren(notice);
-    event.ports[0]!.postMessage({ mode: "bar" });
+    showNotice(event.ports[0]!, reloadNotice);
     return;
   }
   connect(event.data.chat, event.ports[0]!, event.data.opaque);
@@ -59,6 +63,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
   let photo: string | undefined;
   let photoBusy = false;
   let localError = "";
+  let keysUpdated = false;
   let lastMode = "";
   const input = el("textarea");
   input.placeholder = "Message";
@@ -82,15 +87,12 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
   const run = controller(chat, port, draw, opaque, (message) => {
     previous = undefined;
     lastMode = "bar";
-    port.postMessage({ mode: lastMode });
-    main.className = lastMode;
-    const notice = el("p", "banner route-warning", message);
-    notice.setAttribute("role", "status");
-    main.replaceChildren(notice);
+    showNotice(port, message);
   });
   function execute(cmd: Action) {
     ask = undefined;
     localError = "";
+    keysUpdated = false;
     if (cmd.type === "close" || cmd.type === "decline") {
       details = false;
       collapsed = false;
@@ -140,7 +142,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
     try {
       photo = await preparePhoto(selected);
     } catch {
-      localError = "Choose a JPEG, PNG or WebP photo up to 12 MB.";
+      localError = "Choose a JPEG, PNG or WebP up to 12 MB and 40 megapixels.";
     } finally {
       file.value = "";
       photoBusy = false;
@@ -215,7 +217,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         el(
           "p",
           "",
-          "Only the members listed in SecureChat can open new messages.",
+          "Messages and photos sent here are encrypted before they reach WhatsApp.",
         ),
       );
       timeline.append(intro);
@@ -272,7 +274,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
           "p",
           item.changed ? "warning" : "",
           item.changed
-            ? "Identity changed. Only approve if expected."
+            ? "Identity changed. Confirm with this person before approving."
             : "Wants to join",
         ),
       );
@@ -302,16 +304,8 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
       const row = el("div", "row");
       const name = label(m, member.key);
       const detail = el("div", "stretch");
-      detail.append(
-        el("strong", "", name),
-        el(
-          "p",
-          "",
-          "Seat " +
-            (member.index + 1) +
-            (member.key === m.owner ? " / Owner" : ""),
-        ),
-      );
+      detail.append(el("strong", "", name));
+      if (member.key === m.owner) detail.append(el("p", "", "Owner"));
       row.append(el("span", "avatar", name.slice(0, 1).toUpperCase()), detail);
       if (
         m.owner === m.self &&
@@ -334,14 +328,14 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         el(
           "p",
           "hint",
-          "WhatsApp membership changes are separate. The owner must remove anyone who leaves.",
+          "If someone leaves the WhatsApp group, the owner must also remove them here.",
         ),
       );
     panel.append(
       el(
         "p",
         "hint",
-        "First connections are trusted automatically. Names come from WhatsApp.",
+        "Names come from WhatsApp. SecureChat cannot verify who is behind a name.",
       ),
     );
     const controls = el("div", "actions");
@@ -352,18 +346,27 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         );
       if (m.members.length > 1)
         controls.append(
-          button("Rotate keys", () => execute({ type: "rotate" }), RotateCw),
+          button(
+            "Update encryption keys",
+            () => execute({ type: "rotate" }),
+            RotateCw,
+          ),
         );
     }
     controls.append(
       button(
-        "End locally",
+        "End chat on this device",
         () => confirm({ type: "close" }),
         undefined,
         "danger",
       ),
     );
-    panel.append(controls, el("p", "hint", "Key epoch " + m.epoch));
+    panel.append(controls);
+    if (keysUpdated) {
+      const status = el("p", "hint", "Encryption keys updated.");
+      status.setAttribute("role", "status");
+      panel.append(status);
+    }
     main.append(panel);
   }
   function center(
@@ -379,6 +382,9 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
   }
   function draw(screen: Screen) {
     const { model: m, busy, error } = screen;
+    if (details && previous?.model.epoch !== m.epoch) {
+      keysUpdated = previous?.model.members.length === m.members.length;
+    }
     const wasFocused = document.activeElement === input;
     const focusLabel = document.activeElement?.getAttribute("aria-label");
     const changed =
@@ -389,6 +395,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
     }
     if (changed) {
       details = false;
+      keysUpdated = false;
       ask = undefined;
       collapsed = false;
     }
@@ -433,6 +440,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
           details ? "Back to chat" : "Members",
           () => {
             details = !details;
+            keysUpdated = false;
             ask = undefined;
             redraw();
           },
@@ -452,7 +460,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
       );
       header.append(
         button(
-          "Minimize to ordinary WhatsApp",
+          "Return to WhatsApp",
           () => {
             collapsed = true;
             redraw();
@@ -478,20 +486,19 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         const explanation = {
           unconfirmed: "Check WhatsApp before retrying to avoid sending twice.",
           draft:
-            "There's another draft in WhatsApp. Save it before clearing the box.",
-          button: "WhatsApp's Send button is unavailable. Check the draft.",
-          editor:
-            "WhatsApp's message box is not ready. Reopen the conversation.",
-          render:
-            "WhatsApp is still updating the chat. Keep recent messages in view.",
-          changed:
-            "The open WhatsApp conversation changed. Check the destination.",
+            "WhatsApp has another draft. Save it elsewhere, then clear the message box.",
+          button: "Wait for WhatsApp's Send button to appear, then retry.",
+          editor: "Reopen this chat in WhatsApp and try again.",
+          render: "Wait for WhatsApp to load the latest messages.",
+          changed: "Return to the original chat before retrying.",
           conflict:
-            "SecureChat could not verify this chat. Load recent messages.",
-          timeout: "The chat verification timed out. Keep this tab open.",
-          read: "SecureChat could not read the WhatsApp message list.",
-          insert: "WhatsApp did not accept the encrypted draft.",
-          invalid: "This queued message has an unsupported format.",
+            "Scroll to the latest messages so SecureChat can identify this chat.",
+          timeout: "Keep this chat open and try again.",
+          read: "Refresh WhatsApp Web to reload your messages.",
+          insert:
+            "WhatsApp didn't accept the encrypted message. Reopen the chat.",
+          invalid:
+            "SecureChat can't send this message. Check for an extension update.",
           confirmed: "Your message is queued.",
         }[screen.outcome];
         const retry = button(
@@ -524,10 +531,10 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
               ? "Cancel setup?"
               : "End on this device?",
           cmd.type === "remove"
-            ? "New messages will use fresh keys. Past copies remain accessible."
+            ? "They can keep past messages. New messages will use different keys."
             : m.setup
-              ? "This stops setup on this device. Invitations already sent will remain in WhatsApp."
-              : "Local conversation history and session keys will be erased. Other devices are unaffected.",
+              ? "This stops setup on this device. It won't withdraw an invitation already sent."
+              : "This deletes the chat history and keys in this browser. Other devices keep their copies.",
           button("Cancel", () => {
             ask = undefined;
             redraw();
@@ -537,7 +544,7 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
               ? "Remove"
               : m.setup
                 ? "Cancel setup"
-                : "End locally",
+                : "End chat",
             () => execute(cmd),
             undefined,
             "danger",
@@ -547,8 +554,10 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         center(
           "Connecting",
           m.waiting
-            ? "Waiting for the other device to confirm the secure chat."
-            : "Waiting for the chat owner to finish setup.",
+            ? "Waiting for the other person to connect."
+            : chat.mode === "group"
+              ? "Waiting for the group owner to approve your request."
+              : "Waiting for the other person to finish setup.",
           button("Cancel", () => confirm({ type: "close" })),
           button(
             m.waiting ? "Resend setup" : "Resend request",
@@ -561,9 +570,11 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
         center(
           m.invite.changed ? "Identity changed" : "Secure chat invitation",
           m.invite.changed
-            ? "The sender has a different identity. Accept only if you expected this change."
+            ? "Confirm the change with " +
+                m.invite.label +
+                " outside WhatsApp before accepting."
             : m.invite.label +
-                " invited you to an encrypted conversation. Your first connection is unverified.",
+                " invited you to a secure chat. SecureChat hasn't verified their identity.",
           button("Decline", () => execute({ type: "decline" })),
           button("Accept", () => execute({ type: "accept" }), Check, "primary"),
         );

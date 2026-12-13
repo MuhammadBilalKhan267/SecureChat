@@ -298,12 +298,22 @@ test("group owner approves an identified request, rotates and removes a member",
   await expect(b.ui.getByRole("textbox")).toBeVisible();
   await a.ui.getByRole("button", { name: "Members" }).click();
   await a.page.screenshot({ path: info.outputPath("members.png") });
-  await a.ui.getByRole("button", { name: "Rotate keys" }).click();
-  await expect(a.ui.getByText("Key epoch 2")).toBeVisible();
+  await a.ui.getByRole("button", { name: "Update encryption keys" }).click();
+  await expect(a.ui.getByRole("status")).toHaveText("Encryption keys updated.");
   await relay(a.page, b.page, "991");
+  await a.ui.getByRole("button", { name: "Back to chat" }).click();
+  const input = a.ui.getByRole("textbox");
+  await input.fill("After the key update");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await relay(a.page, b.page, "991");
+  await expect(b.ui.getByText("After the key update")).toBeVisible();
+  await a.ui.getByRole("button", { name: "Members" }).click();
   await a.ui.getByRole("button", { name: "Remove Ravi Lee" }).click();
   await a.ui.getByRole("button", { name: "Remove", exact: true }).click();
-  await expect(a.ui.getByText("Key epoch 3")).toBeVisible();
+  await expect(
+    a.ui.getByRole("heading", { name: "Members (1)" }),
+  ).toBeVisible();
   await relay(a.page, b.page, "991");
   await expect(b.ui.getByText("Access ended")).toBeVisible();
   await expect(b.ui.getByRole("textbox")).toHaveCount(0);
@@ -537,7 +547,7 @@ test("standalone message IDs survive new rows and never select a same-name chat 
   await a.page.evaluate(() => localStorage.removeItem("last-wid-md"));
   await a.page.reload();
   await expect(a.page.getByRole("status")).toContainText(
-    "Account ID unavailable",
+    "Can't identify your account",
   );
   await expect(a.page.locator("iframe")).toHaveCount(0);
 });
