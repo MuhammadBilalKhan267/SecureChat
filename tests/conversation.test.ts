@@ -89,6 +89,40 @@ test("crossed direct invitations converge with consent and preserve an active se
   assert.deepEqual(peer.state.outbox, saved);
 });
 
+test("crossed messages decrypt once without acknowledging either pending send", async () => {
+  const client = fixture("direct");
+  const owner = await client("Owner");
+  const peer = await client("Peer");
+  await owner.act({ type: "start" });
+  await peer.deliver(owner.take());
+  await peer.act({ type: "accept" });
+  await owner.deliver(peer.take());
+  await peer.deliver(owner.take());
+  await owner.deliver(peer.take());
+
+  await owner.act({ type: "send", content: { text: "left" } });
+  await peer.act({ type: "send", content: { text: "right" } });
+  const left = owner.outgoing();
+  const right = peer.outgoing();
+  await peer.deliver(left);
+  await owner.deliver(right);
+  await assert.rejects(owner.deliver(right));
+  assert.equal(peer.view().entries.at(-1)?.content.text, "left");
+  assert.equal(owner.view().entries.at(-1)?.content.text, "right");
+  assert.deepEqual(
+    owner.take().map((row) => row.wire),
+    left.map((row) => row.wire),
+  );
+  await owner.act({ type: "rotate" });
+  await assert.rejects(peer.deliver(owner.outgoing()));
+  assert.deepEqual(
+    peer.take().map((row) => row.wire),
+    right.map((row) => row.wire),
+  );
+  await peer.deliver(owner.take());
+  assert.equal(peer.view().epoch, "2");
+});
+
 test("canceling unconfirmed setup clears only the setup queue and a fresh invitation can be accepted", async () => {
   const client = fixture("direct");
   const a = await client("Alice"),

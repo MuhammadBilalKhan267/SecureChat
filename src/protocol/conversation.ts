@@ -201,7 +201,11 @@ export function canReceive(state: Conversation, packet: Packet) {
           !!packet.retry))
     );
   if (!state.outbox.length) return true;
-  if (stage.kind !== "joined" || !creating(state)) return false;
+  if (stage.kind !== "joined") return false;
+  // The peer's application ratchet advances independently. A pending local
+  // send still blocks epoch changes, but not authenticated current-epoch data.
+  if (packet.type === "data") return packet.room === stage.session.room;
+  if (!creating(state)) return false;
   return (
     (packet.type === "request" && packet.room === stage.session.room) ||
     (packet.type === "invite" &&
@@ -488,6 +492,7 @@ export async function receive(
     packet.type === "data" ? packet.packet : packet.commit,
   );
   if (result.kind === "removed") {
+    ensure(packet.type === "change");
     state.stage = { kind: "removed" };
     state.requests = [];
     state.entries = [];
