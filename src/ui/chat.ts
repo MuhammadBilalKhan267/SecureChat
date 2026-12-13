@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from "lucide";
 import { button, el, icon, brand } from "./elements.ts";
+import { buildId, matchesBuild, reloadNotice } from "../build.ts";
 import { controller, type Action, type Screen } from "./controller.ts";
 import type { Chat, View } from "../protocol/conversation.ts";
 import { groupLimit } from "../protocol/session.ts";
@@ -29,14 +30,23 @@ async function authorize(event: MessageEvent) {
     typeof event.data?.token !== "string"
   )
     return;
-  if (
-    !(await chrome.runtime.sendMessage({
-      type: "verify",
-      token: event.data.token,
-    }))
-  )
-    return;
+  const worker = await chrome.runtime.sendMessage({
+    type: "verify",
+    token: event.data.token,
+    build: buildId,
+  });
+  if (!worker) return;
   window.removeEventListener("message", authorize);
+  // Older workers returned true on successful verification. Let that
+  // sender display a recovery notice, never give it a new outbox frame.
+  if (!matchesBuild(worker)) {
+    main.className = "bar";
+    const notice = el("p", "banner route-warning", reloadNotice);
+    notice.setAttribute("role", "status");
+    main.replaceChildren(notice);
+    event.ports[0]!.postMessage({ mode: "bar" });
+    return;
+  }
   connect(event.data.chat, event.ports[0]!, event.data.opaque);
 }
 window.addEventListener("message", authorize);

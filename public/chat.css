@@ -51,6 +51,14 @@ header p {
   font-size: 13px;
   padding: 10px 16px;
 }
+.route-warning {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 16px;
+}
 .center,
 .intro {
   display: flex;

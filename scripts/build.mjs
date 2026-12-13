@@ -1,12 +1,11 @@
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 
 const manifest = JSON.parse(await readFile("public/manifest.json", "utf8"));
 const pkg = JSON.parse(await readFile("package.json", "utf8"));
 if (manifest.version !== pkg.version)
   throw Error("Manifest and package versions differ");
-await mkdir("dist", { recursive: true });
-await cp("public", "dist", { recursive: true });
 const result = await build({
   entryPoints: {
     worker: "src/worker.ts",
@@ -19,6 +18,7 @@ const result = await build({
   bundle: true,
   format: "iife",
   outdir: "dist",
+  write: false,
   metafile: true,
   minifySyntax: true,
   legalComments: "eof",
@@ -57,6 +57,30 @@ const result = await build({
 for (const output of Object.values(result.metafile.outputs)) {
   if (output.imports.length) throw Error("Unbundled import in extension");
 }
+// Stamp the same identifier into the scripts and manifest, including when
+// rebuilding an unpacked extension without changing the package version.
+const digest = createHash("sha256");
+digest.update(JSON.stringify(manifest));
+for (const file of result.outputFiles.toSorted((a, b) =>
+  a.path.localeCompare(b.path),
+))
+  digest.update(file.contents);
+manifest.version_name =
+  manifest.version + "+" + digest.digest("hex").slice(0, 8);
+await mkdir("dist", { recursive: true });
+await cp("public", "dist", {
+  recursive: true,
+  filter: (file) => !file.endsWith("manifest.json"),
+});
+for (const file of result.outputFiles) {
+  const stamped = file.text.replaceAll(
+    "__SECURECHAT_BUILD_ID__",
+    manifest.version_name,
+  );
+  if (stamped === file.text) throw Error("Missing build ID in " + file.path);
+  await writeFile(file.path, stamped);
+}
+await writeFile("dist/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
 const licenses = new Set();
 for (const file of Object.keys(result.metafile.inputs)) {
   const match = file.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//);

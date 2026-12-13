@@ -1,10 +1,22 @@
 import { Download, Upload } from "lucide";
-import { brand, icon } from "./elements.ts";
+import { brand, el, icon } from "./elements.ts";
+import { buildId, matchesBuild } from "../build.ts";
 import { backup, decryptBackup, maxBackup } from "../storage/backup.ts";
 import { getProfile, restore } from "../storage/vault.ts";
 import { ensure } from "../protocol/codec.ts";
 
 document.querySelector("header")!.prepend(brand());
+if (!matchesBuild(buildId)) {
+  document
+    .querySelector("main")!
+    .prepend(
+      el(
+        "p",
+        "warning",
+        "Reload SecureChat on the browser's Extensions page, then refresh WhatsApp Web.",
+      ),
+    );
+}
 const status = document.querySelector<HTMLElement>("[role=status]")!;
 const form = document.querySelector("form")!;
 const submit = form.querySelector("button")!;

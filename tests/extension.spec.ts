@@ -6,16 +6,22 @@ import {
   type Page,
 } from "@playwright/test";
 import path from "node:path";
+import { cp, readFile, writeFile } from "node:fs/promises";
 
 const extension = path.resolve("dist");
 const contexts: BrowserContext[] = [];
-async function launch(group = false, opaque = false) {
+async function launch(
+  group = false,
+  opaque = false,
+  channel = "chromium",
+  bundle = extension,
+) {
   const browser = await chromium.launchPersistentContext("", {
-    channel: "chromium",
+    channel,
     headless: true,
     args: [
-      "--disable-extensions-except=" + extension,
-      "--load-extension=" + extension,
+      "--disable-extensions-except=" + bundle,
+      "--load-extension=" + bundle,
       "--disable-background-networking",
       "--disable-sync",
       "--no-first-run",
@@ -26,7 +32,6 @@ async function launch(group = false, opaque = false) {
     if (route.request().url().startsWith("chrome-extension://"))
       return route.continue();
     if (route.request().url() === "https://web.whatsapp.com/") {
-      const { readFile } = await import("node:fs/promises");
       const fixture = await readFile(
         opaque ? "tests/opaque.html" : "tests/whatsapp.html",
         "utf8",
@@ -51,6 +56,35 @@ async function launch(group = false, opaque = false) {
 test.afterEach(async () => {
   for (const context of contexts.splice(0)) await context.close();
 });
+
+for (const stale of ["manifest.json", "content.js", "chat.js", "worker.js"]) {
+  test(`a stale ${stale} blocks the composer before any draft is written`, async ({}, info) => {
+    const mixed = info.outputPath("mixed");
+    await cp(extension, mixed, { recursive: true });
+    const file = path.join(mixed, stale);
+    if (stale === "manifest.json") {
+      // Older installations have the same package version but no build stamp.
+      await cp("public/manifest.json", file);
+    } else {
+      const manifest = JSON.parse(
+        await readFile(path.join(mixed, "manifest.json"), "utf8"),
+      );
+      const script = await readFile(file, "utf8");
+      expect(script.includes(manifest.version_name)).toBe(true);
+      await writeFile(
+        file,
+        script.replaceAll(manifest.version_name, "0.1.0+previous"),
+      );
+    }
+    const { page, ui } = await launch(false, true, "chromium", mixed);
+    await expect(page.getByRole("status")).toHaveText(
+      "SecureChat: Reload the extension, then refresh this tab.",
+    );
+    await expect(ui.getByRole("button")).toHaveCount(0);
+    await expect(page.locator("footer [contenteditable]")).toBeEmpty();
+    await expect(page.locator("[data-id]")).toHaveCount(1);
+  });
+}
 
 async function relay(from: Page, to: Page, peer?: string) {
   const rows = await from
@@ -227,6 +261,7 @@ test("unpacked extension exchanges only ciphertext and recovers from a blocked c
   await expect(
     settings.getByRole("button", { name: "Download backup" }),
   ).toBeVisible();
+  await expect(settings.locator(".warning")).toHaveCount(0);
   await settings.screenshot({ path: info.outputPath("settings.png") });
 });
 

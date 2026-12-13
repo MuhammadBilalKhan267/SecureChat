@@ -1,3 +1,4 @@
+import { buildId, matchesBuild, reloadNotice } from "../build.ts";
 import {
   inspect,
   compareRoute,
@@ -18,7 +19,7 @@ function mount(route: Route) {
   let busy = false;
   let connected = false;
   const readyTimer = setTimeout(() => {
-    if (mode === "hidden") statusNotice(route.root, "Reload extension and tab");
+    if (mode === "hidden") statusNotice(route.root, reloadNotice);
   }, 8000);
   // The native editor stays mounted behind the secure conversation. Prevent
   // trusted user input from reaching it, including during a send or a retry.
@@ -114,11 +115,23 @@ function mount(route: Route) {
     "load",
     async () => {
       const token = crypto.randomUUID();
-      if (
-        !(await chrome.runtime.sendMessage({ type: "register", token })) ||
-        !frame.isConnected
-      )
+      let registered = false;
+      try {
+        const worker = await chrome.runtime.sendMessage({
+          type: "register",
+          token,
+          build: buildId,
+        });
+        registered = matchesBuild(worker);
+      } catch {
+        // Reloading the extension can invalidate an already injected script.
+      }
+      if (!frame.isConnected) return;
+      if (!registered) {
+        clearTimeout(readyTimer);
+        statusNotice(route.root, reloadNotice);
         return;
+      }
       frame.contentWindow?.postMessage(
         { token, chat: route.chat, opaque: route.opaque },
         new URL(frame.src).origin,

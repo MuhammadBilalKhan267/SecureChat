@@ -1,3 +1,5 @@
+import { buildId, matchesBuild } from "./build.ts";
+
 const tokens = new Map<number, string>();
 const origin = "https://web.whatsapp.com";
 chrome.action.onClicked.addListener(() => {
@@ -23,8 +25,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     sender.origin === origin &&
     message.type === "register"
   ) {
+    if (!matchesBuild(message.build)) {
+      respond(false);
+      return;
+    }
     tokens.set(tab, message.token);
-    respond(true);
+    respond(buildId);
   } else if (
     sender.frameId !== 0 &&
     sender.url === chrome.runtime.getURL("chat.html") &&
@@ -32,6 +38,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   ) {
     const ok = tokens.get(tab) === message.token;
     if (ok) tokens.delete(tab);
-    respond(ok);
+    respond(ok && matchesBuild(message.build) ? buildId : false);
   }
 });
