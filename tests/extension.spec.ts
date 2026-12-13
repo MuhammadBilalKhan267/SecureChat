@@ -159,10 +159,24 @@ test("unpacked extension exchanges only ciphertext and recovers from a blocked c
   await a.page
     .locator("[contenteditable]")
     .evaluate((node) => (node.textContent = "untouched draft"));
+  await input.fill("While you were sending");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
   const answer = a.ui.getByRole("textbox");
   await answer.fill("Five works for me.");
   await answer.press("Enter");
+  // The page expands a reply and then virtualizes it away before the
+  // outgoing draft finishes. The reader must retain this intermediate row.
+  await expect(answer).toHaveJSProperty("readOnly", true);
+  await relay(b.page, a.page);
+  await expect(a.page.locator("#messages > :last-child button")).toHaveCount(0);
+  await a.page.locator("#messages > :last-child").evaluate(async (row) => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    row.remove();
+  });
   await expect(a.ui.getByText("Delivery paused")).toBeVisible();
+  await expect(a.ui.getByText("While you were sending")).toHaveCount(1);
   await expect(a.ui.getByText(/another draft/)).toBeVisible();
   await expect(a.ui.getByText("Should we meet at five?")).toBeVisible();
   await expect(a.page.locator("[contenteditable]")).toHaveText(
@@ -297,7 +311,11 @@ test("group owner approves an identified request, rotates and removes a member",
 
 test("standalone message IDs survive new rows and never select a same-name chat by title", async ({}, info) => {
   const a = await launch(false, true),
-    b = await launch(false, true);
+    b = await launch(
+      false,
+      true,
+      process.env.SECURECHAT_TEST_EDGE === "1" ? "msedge" : "chromium",
+    );
   const start = a.ui.getByRole("button", { name: "Start secure chat" });
   await expect(start).toBeVisible();
   await a.page.screenshot({ path: info.outputPath("launcher.png") });
@@ -376,6 +394,13 @@ test("standalone message IDs survive new rows and never select a same-name chat 
     footer.dataset.pastes = "0";
     footer.addEventListener("paste", () => {
       footer.dataset.pastes = String(Number(footer.dataset.pastes) + 1);
+      // Send can be ready while the header is still being rendered. A
+      // synchronous second lookup at that instant fails just like the first.
+      const label = title.textContent;
+      title.textContent = "";
+      setTimeout(() => {
+        title.textContent = label;
+      }, 600);
       const list = document.querySelector("#messages")!;
       const previous = Array.from(list.children);
       const placeholder = previous[0]!.cloneNode(true) as HTMLElement;
@@ -396,9 +421,17 @@ test("standalone message IDs survive new rows and never select a same-name chat 
     });
     const send = footer.querySelector("button")!;
     send.dataset.clicks = "0";
-    send.addEventListener("click", () => {
-      send.dataset.clicks = String(Number(send.dataset.clicks) + 1);
-    });
+    send.addEventListener(
+      "click",
+      (event) => {
+        send.dataset.clicks = String(Number(send.dataset.clicks) + 1);
+        if (
+          document.activeElement !== footer.querySelector("[contenteditable]")
+        )
+          event.stopImmediatePropagation();
+      },
+      true,
+    );
   });
   await b.ui.getByRole("button", { name: "Accept" }).click();
   await expect(b.ui.getByText("Connecting", { exact: true })).toBeVisible();
@@ -410,6 +443,9 @@ test("standalone message IDs survive new rows and never select a same-name chat 
   await expect(input).toBeVisible();
   await forward(b.page, a.page);
   await expect(a.ui.getByText("Secure chat started")).toBeVisible();
+  await b.page
+    .locator("footer")
+    .evaluate((node) => node.setAttribute("data-wait-for-focus", ""));
   for (const text of [
     "First reply",
     "Second reply",
@@ -426,6 +462,13 @@ test("standalone message IDs survive new rows and never select a same-name chat 
     "5",
   );
   await expect(b.page.locator("footer")).toHaveAttribute("data-pastes", "5");
+  await expect(b.page.locator("footer")).not.toHaveAttribute(
+    "data-expanded",
+    "true",
+  );
+  await expect
+    .poll(() => b.page.evaluate(() => document.adoptedStyleSheets.length))
+    .toBe(0);
   // A new conversation can reuse the same title, header and native editor.
   // Replace every message ID during focus, before the pending write.
   await b.page.locator("footer").evaluate((footer) => {
@@ -473,12 +516,176 @@ test("standalone message IDs survive new rows and never select a same-name chat 
   });
   await expect(start).toBeVisible();
   await expect(message).toHaveCount(0);
+  // A second window of history has no local session. Loading rows for the
+  // saved session must resolve it even if a provisional address was assigned.
+  const loadRecent = () =>
+    a.page.locator("#messages").evaluate((list) => {
+      const row = list.firstElementChild!.cloneNode(true) as HTMLElement;
+      row.dataset.id = sessionStorage.getItem("recent")!;
+      row.dataset.testid = "conv-msg-" + row.dataset.id;
+      list.append(row);
+    });
+  await loadRecent();
+  await expect(message).toBeVisible();
+  await a.page
+    .locator("#messages > :last-child")
+    .evaluate((row) => row.remove());
+  await expect(a.ui.getByText("Load recent messages")).toBeVisible();
+  await loadRecent();
+  await expect(message).toBeVisible();
+  await expect(a.ui.getByRole("textbox")).toBeVisible();
   await a.page.evaluate(() => localStorage.removeItem("last-wid-md"));
   await a.page.reload();
   await expect(a.page.getByRole("status")).toContainText(
     "Account ID unavailable",
   );
   await expect(a.page.locator("iframe")).toHaveCount(0);
+});
+
+test("a filled draft survives a permanent window shift without a manual retry", async () => {
+  const { page, ui } = await launch(false, true);
+  await page.evaluate(() => {
+    const footer = document.querySelector("footer")!;
+    const list = document.querySelector("#messages")!;
+    const first = list.firstElementChild!;
+    const send = footer.querySelector("button")!;
+    footer.dataset.pastes = "0";
+    footer.dataset.clicks = "0";
+    footer.addEventListener("paste", () => {
+      footer.dataset.pastes = String(Number(footer.dataset.pastes) + 1);
+      const next = first.cloneNode(true) as HTMLElement;
+      next.dataset.id = "ABCD000000000000000021";
+      next.dataset.testid = "conv-msg-" + next.dataset.id;
+      list.append(next);
+      sessionStorage.setItem("recent", next.dataset.id);
+      // While Send is disabled WhatsApp advances from A to A+B to B.
+      requestAnimationFrame(() => requestAnimationFrame(() => first.remove()));
+    });
+    send.addEventListener("click", () => {
+      footer.dataset.clicks = String(Number(footer.dataset.clicks) + 1);
+    });
+  });
+  await ui.getByRole("button", { name: "Start secure chat" }).click();
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+  const footer = page.locator("footer");
+  await expect(footer).toHaveAttribute("data-pastes", "1");
+  await expect(footer).toHaveAttribute("data-clicks", "1");
+  await page.reload();
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+});
+
+test("a filled draft requires saved ID evidence when the entire visible window changes", async () => {
+  const { page, ui } = await launch(false, true);
+  const start = ui.getByRole("button", { name: "Start secure chat" });
+  await expect(start).toBeVisible();
+  // Save a second set of IDs in the same chat, then reload on the first row.
+  await page.locator("#messages").evaluate((list) => {
+    const row = list.firstElementChild!.cloneNode(true) as HTMLElement;
+    row.dataset.id = "ABCD000000000000000022";
+    row.dataset.testid = "conv-msg-" + row.dataset.id;
+    list.append(row);
+  });
+  await start.click();
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+  await page.reload();
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+  await ui.getByRole("button", { name: "Cancel", exact: true }).click();
+  await ui.getByRole("button", { name: "Cancel setup", exact: true }).click();
+  await expect(start).toBeVisible();
+  async function replaceOnPaste(id: string) {
+    await page.locator("footer").evaluate((footer, id) => {
+      footer.addEventListener(
+        "paste",
+        () => {
+          const list = document.querySelector("#messages")!;
+          const row = list.firstElementChild!.cloneNode(true) as HTMLElement;
+          row.dataset.id = id;
+          row.dataset.testid = "conv-msg-" + id;
+          list.replaceChildren(row);
+        },
+        { once: true },
+      );
+      footer.querySelector("button")!.addEventListener("click", () => {
+        footer.setAttribute("data-clicked", "true");
+      });
+    }, id);
+  }
+  await replaceOnPaste("ABCD000000000000000022");
+  await start.click();
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+  await expect(page.locator("footer")).toHaveAttribute("data-clicked", "true");
+  await page.reload();
+  await ui.getByRole("button", { name: "Cancel", exact: true }).click();
+  await ui.getByRole("button", { name: "Cancel setup", exact: true }).click();
+  await expect(start).toBeVisible();
+  await replaceOnPaste("ABCD000000000000000099");
+  await start.click();
+  await expect(page.locator("[contenteditable]")).toHaveText(/^SC1\./);
+  await expect(page.getByRole("status")).toContainText("Load a message first");
+  await expect(page.locator("footer")).not.toHaveAttribute(
+    "data-clicked",
+    "true",
+  );
+});
+
+test("a delayed Send control submits the original draft without a second paste or user retry", async () => {
+  const { page, ui } = await launch(false, true);
+  await page.locator("footer").evaluate((footer) => {
+    const button = footer.querySelector("button")!;
+    footer.setAttribute("data-pastes", "0");
+    footer.setAttribute("data-clicks", "0");
+    footer.addEventListener("paste", () => {
+      footer.setAttribute(
+        "data-pastes",
+        String(Number(footer.getAttribute("data-pastes")) + 1),
+      );
+      button.setAttribute("aria-disabled", "true");
+      // The old 4.5 second submission window closes before Send is ready.
+      setTimeout(() => button.removeAttribute("aria-disabled"), 5100);
+    });
+    button.addEventListener("click", () => {
+      footer.setAttribute(
+        "data-clicks",
+        String(Number(footer.getAttribute("data-clicks")) + 1),
+      );
+    });
+  });
+  await ui.getByRole("button", { name: "Start secure chat" }).click();
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+  await expect(page.locator("footer")).toHaveAttribute("data-pastes", "1");
+  await expect(page.locator("footer")).toHaveAttribute("data-clicks", "1");
+});
+
+test("Enter can submit a verified draft only when the Send control is missing", async () => {
+  const { page, ui } = await launch(false, true);
+  await page.evaluate(() => {
+    const footer = document.querySelector("footer")!;
+    const button = footer.querySelector("button")!;
+    footer.dataset.enters = "0";
+    footer.dataset.clicks = "0";
+    const submit = button.onclick!;
+    button.onclick = () => {
+      footer.dataset.clicks = "1";
+    };
+    footer.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || document.activeElement !== event.target)
+        return;
+      footer.dataset.enters = String(Number(footer.dataset.enters) + 1);
+      submit.call(button, new PointerEvent("click"));
+    });
+    footer.addEventListener("paste", () => {
+      button.setAttribute("aria-disabled", "true");
+    });
+  });
+  await ui.getByRole("button", { name: "Start secure chat" }).click();
+  await expect(ui.getByText("Delivery paused")).toBeVisible();
+  const footer = page.locator("footer");
+  await expect(footer).toHaveAttribute("data-enters", "0");
+  await page.locator("footer button").evaluate((button) => button.remove());
+  await ui.getByRole("button", { name: "Retry" }).click();
+  await expect(ui.getByText("Invitation sent")).toBeVisible();
+  await expect(footer).toHaveAttribute("data-enters", "1");
+  await expect(footer).toHaveAttribute("data-clicks", "0");
 });
 
 test("a delayed outgoing bubble releases the saved invitation once without a retry", async () => {

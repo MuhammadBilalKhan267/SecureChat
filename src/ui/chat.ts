@@ -79,7 +79,15 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
   const timeline = el("section", "timeline");
   timeline.setAttribute("role", "log");
   timeline.setAttribute("aria-label", "Secure messages");
-  const run = controller(chat, port, draw, opaque);
+  const run = controller(chat, port, draw, opaque, (message) => {
+    previous = undefined;
+    lastMode = "bar";
+    port.postMessage({ mode: lastMode });
+    main.className = lastMode;
+    const notice = el("p", "banner route-warning", message);
+    notice.setAttribute("role", "status");
+    main.replaceChildren(notice);
+  });
   function execute(cmd: Action) {
     ask = undefined;
     localError = "";
@@ -469,13 +477,18 @@ function connect(chat: Chat, port: MessagePort, opaque: boolean) {
           : "Delivery paused";
         const explanation = {
           unconfirmed: "Check WhatsApp before retrying to avoid sending twice.",
-          draft: "There's another draft in WhatsApp. Clear it before retrying.",
-          button:
-            "WhatsApp's Send button is unavailable. Check the conversation before retrying.",
+          draft:
+            "There's another draft in WhatsApp. Save it before clearing the box.",
+          button: "WhatsApp's Send button is unavailable. Check the draft.",
           editor:
             "WhatsApp's message box is not ready. Reopen the conversation.",
-          route:
-            "SecureChat could not verify the open conversation. Reopen this chat.",
+          render:
+            "WhatsApp is still updating the chat. Keep recent messages in view.",
+          changed:
+            "The open WhatsApp conversation changed. Check the destination.",
+          conflict:
+            "SecureChat could not verify this chat. Load recent messages.",
+          timeout: "The chat verification timed out. Keep this tab open.",
           read: "SecureChat could not read the WhatsApp message list.",
           insert: "WhatsApp did not accept the encrypted draft.",
           invalid: "This queued message has an unsupported format.",

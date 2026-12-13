@@ -133,8 +133,18 @@ time {
   color: var(--accent);
 }
 footer {
+  flex: none;
   padding: 10px 14px;
   background: var(--paper);
+}
+footer[role="status"] {
+  align-items: flex-start;
+  max-height: 100%;
+  overflow: auto;
+  padding-block: 8px;
+}
+footer[role="status"] p {
+  font-size: 13px;
 }
 .compose {
   align-items: flex-end;

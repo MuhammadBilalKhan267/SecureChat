@@ -5,7 +5,7 @@ import {
   transportRows,
   type Route,
 } from "./conversationDom.ts";
-import { deliver } from "./composerDom.ts";
+import { constrainDraft, deliver, type Verification } from "./composerDom.ts";
 
 function mount(route: Route) {
   const frame = document.createElement("iframe");
@@ -17,6 +17,13 @@ function mount(route: Route) {
   let mode: "bar" | "panel" | "hidden" = "hidden";
   let previous = "";
   let busy = false;
+  let release: (() => void) | undefined;
+  function restoreEditor() {
+    release?.();
+    release = undefined;
+  }
+  let approval:
+    { seq: number; resolve: (anchors?: string[]) => void } | undefined;
   let connected = false;
   const readyTimer = setTimeout(() => {
     if (mode === "hidden") statusNotice(route.root, reloadNotice);
@@ -90,20 +97,84 @@ function mount(route: Route) {
       port1.postMessage({ rows, anchors, sent });
     }
   }
+  // The port delivers earlier snapshots before this request. The controller
+  // checks their overlap and the final candidate under the outbox lock.
+  function verifyDraft(seq: number): Promise<Verification> {
+    const candidate = inspect();
+    if (
+      listeners.signal.aborted ||
+      compareRoute(route, candidate) === "changed"
+    )
+      return Promise.resolve("changed");
+    if (!candidate || !("chat" in candidate)) return Promise.resolve("render");
+    const ids = candidate.opaque
+      ? candidate.rows.slice(-160).map((row) => row.id)
+      : [];
+    return new Promise<Verification>((resolve) => {
+      const timeout = setTimeout(() => {
+        approval = undefined;
+        resolve("timeout");
+      }, 2500);
+      approval = {
+        seq,
+        resolve(anchors) {
+          clearTimeout(timeout);
+          approval = undefined;
+          if (!anchors || listeners.signal.aborted) {
+            resolve("conflict");
+            return;
+          }
+          const live = inspect();
+          const comparison = compareRoute(candidate, live);
+          if (
+            !live ||
+            !("chat" in live) ||
+            comparison !== "same" ||
+            (live.opaque &&
+              (anchors.length !== Math.min(160, live.rows.length) ||
+                live.rows.slice(-160).some((row, i) => row.id !== anchors[i])))
+          ) {
+            resolve(comparison === "changed" ? "changed" : "render");
+            return;
+          }
+          // An abrupt jump to a previously saved window need not overlap
+          // the last rendered row. The vault verified this exact replacement.
+          route = live;
+          resolve(live);
+        },
+      };
+      port1.postMessage({ prepared: seq, ids });
+    });
+  }
   port1.onmessage = async ({ data }) => {
+    if (approval && data.ready === approval.seq) {
+      approval.resolve(data.allowed ? data.anchors : undefined);
+      return;
+    }
     if (data.mode === "panel" || data.mode === "bar") {
       clearTimeout(readyTimer);
       notice.remove();
       mode = data.mode;
+      if (mode === "bar" && !busy) restoreEditor();
       if (mode === "panel" && route.footer.contains(document.activeElement))
         frame.focus();
       layout();
     } else if (typeof data.wire === "string" && !busy) {
       busy = true;
       try {
-        const outcome = await deliver(route, data.wire, listeners.signal);
+        const outcome = await deliver(
+          route,
+          data.wire,
+          listeners.signal,
+          () => verifyDraft(data.seq),
+          () => {
+            release ??= constrainDraft(route.footer);
+          },
+        );
+        if (outcome !== "button" && outcome !== "render") restoreEditor();
         port1.postMessage({ ack: data.seq, outcome });
       } catch {
+        restoreEditor();
         port1.postMessage({ ack: data.seq, outcome: "unconfirmed" });
       } finally {
         busy = false;
@@ -164,6 +235,8 @@ function mount(route: Route) {
       clearTimeout(readyTimer);
       notice.remove();
       listeners.abort();
+      restoreEditor();
+      approval?.resolve();
       resize.disconnect();
       port1.close();
       frame.remove();

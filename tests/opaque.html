@@ -41,6 +41,10 @@
     }
     [contenteditable] {
       flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      max-height: 220px;
+      overflow: auto;
       padding: 10px;
       border: 1px solid #bbb;
       border-radius: 18px;
@@ -101,6 +105,20 @@
     const send = document.querySelector("footer button");
     // Lexical renders an empty paragraph without HTML indentation text nodes.
     draft.replaceChildren(draft.querySelector("p"));
+    // A large editor can shrink a virtualized viewport until none of the
+    // original messages are mounted. Restore them only when it shrinks.
+    const footer = document.querySelector("footer");
+    const messages = document.querySelector("#messages");
+    const restingHeight = footer.offsetHeight;
+    const hidden = document.createDocumentFragment();
+    new ResizeObserver(() => {
+      if (footer.offsetHeight > restingHeight + 2) {
+        footer.dataset.expanded = "true";
+        hidden.append(...messages.children);
+      } else if (hidden.childElementCount) {
+        messages.prepend(hidden);
+      }
+    }).observe(footer);
     document.querySelector("footer").onpaste = (event) => {
       if (event.target !== draft) return;
       event.preventDefault();
@@ -112,7 +130,16 @@
         next.textContent = wire;
       }, 80);
       setTimeout(() => {
-        send.disabled = false;
+        if (footer.hasAttribute("data-wait-for-focus")) {
+          footer.removeAttribute("data-wait-for-focus");
+          next.addEventListener(
+            "focus",
+            () => {
+              send.disabled = false;
+            },
+            { once: true },
+          );
+        } else send.disabled = false;
       }, 240);
     };
     send.onclick = () => {

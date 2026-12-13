@@ -9,7 +9,7 @@ import {
   type View,
 } from "../protocol/conversation.ts";
 import { assemble, inbox, type Row } from "../protocol/transport.ts";
-import { bindRows, transact } from "../storage/vault.ts";
+import { bindRows, RouteConflict, transact } from "../storage/vault.ts";
 import type { DeliveryOutcome as Outcome } from "../content/composerDom.ts";
 
 export type Action = Command | { type: "retry" };
@@ -24,15 +24,16 @@ export function controller(
   port: MessagePort,
   render: (screen: Screen) => void,
   opaque: boolean,
+  unavailable: (message: string) => void,
 ) {
   let chat = initialChat;
   let boundAddress: string | undefined;
-  let anchors: string[] = [];
-  let blocked = false;
+  let snapshot: { anchors: string[]; rows: Row[]; sent: string[] } | undefined;
+  const windows: string[][] = [];
   let sequence = 0;
-  let rows: Row[] = [];
-  const remember = inbox();
-  let sent = new Set<string>();
+  // Keep transient rows until their ID windows have passed route validation.
+  let captured = inbox();
+  let remember = inbox();
   let pending: ((result: Outcome) => void) | undefined;
   let outcome: Outcome = "unconfirmed";
   let busy = false;
@@ -48,23 +49,60 @@ export function controller(
   function show() {
     if (current) render({ model: current, busy, error, outcome });
   }
-  function send(wire: string) {
+  let authorize: ((ids: string[]) => Promise<void>) | undefined;
+  function send(
+    wire: string,
+    verifyRows: (scope: string, ids: string[]) => Promise<void>,
+  ) {
+    const seq = ++sequence;
     return new Promise<Outcome>((resolve) => {
-      const timer = setTimeout(() => pending?.("unconfirmed"), 12000);
+      const timer = setTimeout(() => pending?.("unconfirmed"), 20000);
       pending = (ok) => {
         clearTimeout(timer);
         pending = undefined;
+        authorize = undefined;
         resolve(ok);
       };
-      port.postMessage({ wire, seq: ++sequence });
+      authorize = async (anchors) => {
+        let allowed = true;
+        try {
+          if (opaque) {
+            const updates = windows.splice(0);
+            updates.push(anchors);
+            for (const ids of updates)
+              await verifyRows(initialChat.address, ids);
+          }
+        } catch {
+          allowed = false;
+          captured = inbox();
+        }
+        if (seq === sequence && pending)
+          port.postMessage({ ready: seq, allowed, anchors });
+      };
+      port.postMessage({ wire, seq });
     });
   }
   port.onmessage = ({ data }) => {
-    if (data.ack === sequence && pending) pending(data.outcome);
+    if (data.prepared === sequence && authorize) {
+      void authorize(data.ids);
+    } else if (data.ack === sequence && pending) pending(data.outcome);
     else if (Array.isArray(data.rows)) {
-      rows = remember(data.rows);
-      sent = new Set(data.sent);
-      anchors = data.anchors;
+      // Keep the intervening IDs even when packet processing is coalesced.
+      // Dropping a bridge can turn A -> A+B -> B into an apparent chat switch.
+      if (
+        opaque &&
+        (!snapshot ||
+          snapshot.anchors.length !== data.anchors.length ||
+          snapshot.anchors.some((id, i) => id !== data.anchors[i]))
+      ) {
+        windows.push(data.anchors);
+        if (windows.length > 32) {
+          windows.shift();
+          captured = inbox();
+        }
+      }
+      captured(data.rows);
+      snapshot = data;
       schedule();
     }
   };
@@ -77,130 +115,146 @@ export function controller(
     });
   }
   async function refresh(command?: Action, expected?: View) {
-    if (blocked) return false;
+    if (!snapshot) return false;
+    const page = snapshot;
+    let batch = captured([]);
+    captured = inbox();
     let applied = false;
     try {
       if (opaque) {
         try {
-          boundAddress = await bindRows(
-            initialChat.address,
-            anchors,
-            boundAddress,
-          );
-          chat = { ...initialChat, address: boundAddress };
-        } catch {
-          blocked = true;
-          port.postMessage({ mode: "bar" });
-          const alert = document.createElement("p");
-          alert.className = "banner";
-          alert.textContent = "SecureChat: check chat IDs";
-          document.querySelector("main")?.replaceChildren(alert);
+          const updates = windows.splice(0);
+          if (!updates.length) updates.push(page.anchors);
+          for (const ids of updates) {
+            const address = await bindRows(
+              initialChat.address,
+              ids,
+              boundAddress,
+            );
+            if (boundAddress && boundAddress !== address) {
+              remember = inbox();
+              batch = [];
+            }
+            boundAddress = address;
+            chat = { ...initialChat, address };
+          }
+        } catch (cause) {
+          // Do not retain unbound frames or latch a transient lookup failure.
+          remember = inbox();
           current = undefined;
+          unavailable(
+            cause instanceof RouteConflict
+              ? "Load recent messages"
+              : "Storage unavailable",
+          );
           return false;
         }
       }
-      await transact(chat.address, initial, async (state, profile, save) => {
-        const persist = async () => {
-          await save();
-          channel.postMessage(chat.address);
-        };
-        const flush = async () => {
-          while (state.outbox.length) {
-            outcome = await send(state.outbox[0]!);
-            if (outcome !== "confirmed") return;
-            state.outbox.shift();
+      const rows = remember(batch.length ? batch : page.rows);
+      const sent = new Set(page.sent);
+      await transact(
+        chat.address,
+        initial,
+        async (state, profile, save, verifyRows) => {
+          const persist = async () => {
+            await save();
+            channel.postMessage(chat.address);
+          };
+          const flush = async () => {
+            while (state.outbox.length) {
+              outcome = await send(state.outbox[0]!, verifyRows);
+              if (outcome !== "confirmed") return;
+              state.outbox.shift();
+              await persist();
+            }
+          };
+          // The DOM echo can arrive after the send timeout or after a reload.
+          // Only an exact echo can release the next, unsent part. A scan with
+          // no progress must never resubmit a frame with an unknown outcome.
+          if (state.outbox.length && sent.has(state.outbox[0]!)) {
+            while (state.outbox.length && sent.has(state.outbox[0]!))
+              state.outbox.shift();
             await persist();
+            if (!command) await flush();
           }
-        };
-        // The DOM echo can arrive after the send timeout or after a reload.
-        // Only an exact echo can release the next, unsent part. A scan with
-        // no progress must never resubmit a frame with an unknown outcome.
-        if (state.outbox.length && sent.has(state.outbox[0]!)) {
-          while (state.outbox.length && sent.has(state.outbox[0]!))
-            state.outbox.shift();
-          await persist();
-          if (!command) await flush();
-        }
-        if (command) {
-          const actual = view(state, profile, chat);
-          if (
-            !expected ||
-            actual.stage !== expected.stage ||
-            actual.waiting !== expected.waiting ||
-            actual.room !== expected.room ||
-            actual.epoch !== expected.epoch ||
-            (actual.stage !== "idle" && actual.self !== expected.self)
-          ) {
-            current = actual;
-            error = "The chat changed. Check the members and try again.";
-            return;
-          }
-          if (command.type !== "retry") {
-            await act(state, profile, chat, command, Date.now());
-            await persist();
-          }
-          applied = true;
-          await flush();
-        }
-        if (rows.length) {
-          const packets = assemble(rows);
-          let changed = false;
-          // A complete Welcome can arrive after data in an earlier scan.
-          // Process outstanding setup before considering those messages.
-          if (state.stage.kind === "joining") {
-            packets.sort(
-              (a, b) =>
-                Number(a.packet.type === "data") -
-                Number(b.packet.type === "data"),
-            );
-          }
-          for (const packet of packets) {
+          if (command) {
+            const actual = view(state, profile, chat);
             if (
-              state.seen.includes(packet.id) ||
-              !canReceive(state, packet.packet)
-            )
-              continue;
-            const previousHead = state.outbox[0];
-            // Never continue from partially mutated state on a malformed packet.
-            const next = structuredClone(state);
-            const draft = { id: profile.id, pins: { ...profile.pins } };
-            try {
-              await receive(next, draft, chat, packet, Date.now());
-              Object.assign(state, next);
-              profile.pins = draft.pins;
-            } catch {
+              !expected ||
+              actual.chat.address !== expected.chat.address ||
+              actual.stage !== expected.stage ||
+              actual.waiting !== expected.waiting ||
+              actual.room !== expected.room ||
+              actual.epoch !== expected.epoch ||
+              (actual.stage !== "idle" && actual.self !== expected.self)
+            ) {
+              current = actual;
+              error = "The chat changed. Check the members and try again.";
+              return;
+            }
+            if (command.type !== "retry") {
+              await act(state, profile, chat, command, Date.now());
+              await persist();
+            }
+            applied = true;
+            await flush();
+          }
+          if (rows.length) {
+            const packets = assemble(rows);
+            let changed = false;
+            // A complete Welcome can arrive after data in an earlier scan.
+            // Process outstanding setup before considering those messages.
+            if (state.stage.kind === "joining") {
+              packets.sort(
+                (a, b) =>
+                  Number(a.packet.type === "data") -
+                  Number(b.packet.type === "data"),
+              );
+            }
+            for (const packet of packets) {
               if (
-                packet.packet.type === "data" ||
-                packet.packet.type === "change" ||
-                packet.packet.type === "welcome"
-              ) {
-                error =
-                  "A message could not be opened. Check for missing updates.";
+                state.seen.includes(packet.id) ||
+                !canReceive(state, packet.packet)
+              )
                 continue;
+              const previousHead = state.outbox[0];
+              // Never continue from partially mutated state on a malformed packet.
+              const next = structuredClone(state);
+              const draft = { id: profile.id, pins: { ...profile.pins } };
+              try {
+                await receive(next, draft, chat, packet, Date.now());
+                Object.assign(state, next);
+                profile.pins = draft.pins;
+              } catch {
+                if (
+                  packet.packet.type === "data" ||
+                  packet.packet.type === "change" ||
+                  packet.packet.type === "welcome"
+                ) {
+                  error =
+                    "A message could not be opened. Check for missing updates.";
+                  continue;
+                }
+              }
+              state.seen = [...state.seen, packet.id].slice(-512);
+              changed = true;
+              if (state.outbox.length && previousHead !== state.outbox[0]) {
+                await persist();
+                changed = false;
+                await flush();
               }
             }
-            state.seen = [...state.seen, packet.id].slice(-512);
-            changed = true;
-            if (state.outbox.length && previousHead !== state.outbox[0]) {
-              await persist();
-              changed = false;
-              await flush();
-            }
+            if (changed) await persist();
           }
-          if (changed) await persist();
-        }
-        current = view(state, profile, chat);
-        displayed = true;
-      });
+          current = view(state, profile, chat);
+          displayed = true;
+        },
+      );
     } catch {
       error =
         "SecureChat could not complete this action. Nothing was sent in plain text.";
       if (!displayed) {
-        port.postMessage({ mode: "bar" });
-        const alert = document.createElement("p");
-        alert.className = "banner";
-        alert.textContent = "SecureChat unavailable";
-        document.querySelector("main")?.replaceChildren(alert);
+        unavailable("SecureChat unavailable");
       }
     } finally {
       if (command) busy = false;
