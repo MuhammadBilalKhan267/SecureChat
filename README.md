@@ -1,72 +1,70 @@
 # SecureChat
 
-SecureChat is a local Chromium extension for encrypted text and photos in existing WhatsApp Web conversations. Both sides need the extension. There is no SecureChat server, account, QR step or key entry.
+SecureChat adds a second layer of encryption to text and photos in WhatsApp Web. Each participant needs the extension. On a phone or in a browser without SecureChat, the same messages appear as encoded text.
 
-**Experimental. Use disposable test data.** The browser tests use a simulated WhatsApp page. Live transport compatibility, resistance to active attacks and suitability for sensitive conversations have not been established. Read [Security and protocol](docs/security.md) before testing.
+**Use the SecureChat panel for encrypted messages.** The regular WhatsApp message box does not add this extra protection.
 
-## Build and load
+SecureChat is experimental. Avoid sensitive conversations until it has been independently reviewed. See [How SecureChat works](docs/security.md) for details about identity, encryption and local history.
 
-Use Node 24.14 or later in the 24.x line and npm. From the repository root, run
+## Install
+
+Use Chrome or Edge 128 or later on a computer. Use a separate browser profile for each WhatsApp account.
+
+<details>
+<summary>Starting with the source files instead of an extension folder?</summary>
+
+Install Node.js 24.14 or later in the 24.x series. Open a terminal in the folder containing `package.json` and run:
 
 ```sh
 npm ci --ignore-scripts
 npm run build
 ```
 
-1. In Chromium, go to `chrome://extensions` and enable Developer mode.
-2. Select **Load unpacked** and choose the generated `dist` directory. The manifest requires Chromium 128 or later.
-3. Open or reload WhatsApp Web. Use a separate browser profile for each test account.
-4. To restore an identity, open the extension toolbar action before starting or accepting a conversation.
+This creates the `dist` folder for the next step.
 
-Rebuild after changing source files. Reload the unpacked extension, then reload the WhatsApp tab. Back up your identity before removing the extension or clearing its data.
+</details>
 
-## Start a conversation
+1. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge.
+2. Turn on **Developer mode**, select **Load unpacked** and choose the `dist` folder.
+3. Open or refresh [WhatsApp Web](https://web.whatsapp.com/).
 
-Open an existing conversation that has a visible message history. Only one person needs to select **Start secure chat**. The recipient opens the same chat and selects **Accept** or **Decline** on the verified invitation. Keep both Web tabs on that conversation until the secure composer appears. Setup messages are visible to other clients.
+**Moving to a new browser?** [Restore your identity](#back-up-or-restore-your-identity) before starting or accepting a chat.
 
-For direct chats, update both extensions before starting. After acceptance the recipient confirms the session automatically. The sender's composer unlocks when the recipient's confirmation or first authenticated message arrives.
+## Start a chat
 
-In groups, each participant accepts the invitation and the creator approves each request. Check the names in **Members** before sending. The owner can invite again, rotate keys or remove a member. SecureChat supports up to 16 identities including the owner. The owner must remove departed WhatsApp members separately, before sending any more sensitive messages.
+1. Open an existing WhatsApp conversation with at least one visible message.
+2. One person selects **Start secure chat**. Everyone else opens the same conversation and selects **Accept**.
+3. Keep the chat open until the SecureChat message box appears. In a group, the person who started the chat must first approve each request.
 
-Type only in the SecureChat panel. Enter sends and Shift+Enter inserts a line break. Attach, paste or drop a JPEG, PNG or WebP into the secure composer. The extension resizes and re-encodes photos. Use ordinary WhatsApp only for content that can travel without the extra layer. Minimizing the secure panel returns to ordinary WhatsApp.
+Accept only invitations you expect. SecureChat remembers contacts after the first connection but cannot verify who sent the first invitation. If an identity changes, confirm it with the person outside WhatsApp before continuing.
 
-Other clients see encoded control traffic and ciphertext. Message timing, sizes and WhatsApp participants remain visible. Native WhatsApp search, reactions, replies, disappearing messages, deletion and edits do not manage the local SecureChat history.
+## Send messages and photos
 
-## Recovery
+Type in the SecureChat panel. Press **Enter** to send or **Shift+Enter** for a new line. To send a photo, select **Attach photo**, paste it or drop it into the message box. SecureChat accepts JPEG, PNG and WebP images up to 12 MB and 40 megapixels. It compresses photos before encrypting them.
 
-- **No button**. Reload SecureChat in `chrome://extensions`, then refresh the WhatsApp Web tab. Open a conversation with a visible message. The launcher sits above the composer on the right. If SecureChat shows a status instead, report only that short message. Keep page source and browser storage private.
-- **Chat ID or account warning**. The extension cannot safely associate this view with a local session. Reopen the conversation. On layouts with standalone message IDs, the adapter recognizes English contact and group info labels and needs at least one previously associated message to recover a session. Load recent history if an existing session looks new. Never test encryption by typing secrets in the native editor.
-- **Waiting for a reply** or **Send unconfirmed**. SecureChat could not read back the full outgoing message. Check WhatsApp before retrying. If the invitation already appears there, have the recipient open the conversation and accept. Keep the setup messages in view and expand any collapsed SecureChat text. The extension rechecks visible outgoing copies without resending them.
-- **Delivery paused**. If the WhatsApp editor still contains the queued `SC1.` draft, leave it in place. Do not send it manually. If there is no outgoing copy, reopen SecureChat in the same conversation and select **Retry**. SecureChat reuses the draft only if it matches the queued frame. Preserve any unrelated draft before clearing the editor. A late matching WhatsApp message releases the next queued part automatically.
-- **Connecting**. Keep both chats open and load the recent setup messages. If the sender still sees **Invitation sent** after acceptance, the recipient can select **Resend request**. If the sender sees **Resend setup**, use it once and wait for the automatic reply. This keeps the original session.
-- **Older build stuck after acceptance**. Reload the extension and the WhatsApp tab on both devices. Scroll through the original setup messages on the recipient's device. If the sender already has a composer and the recipient still cannot join, the older sender may no longer have the setup message to resend. Only if you can discard this local session, cancel on the recipient and choose **Members > End locally** on the sender, then start once and accept again. Ending locally erases that device's SecureChat history and session keys.
-- **Both people pressed Start**. In a direct chat, the earlier signed invitation takes priority during initial setup. One person should see **Accept**. If the two devices are still stuck in initial setup, cancel setup on both devices and have only one person start again. Canceling setup leaves existing WhatsApp messages in place.
-- **Identity changed**. Stop if the change was unexpected. Confirm independently who controls the account before approving a new identity. A malicious first exchange can defeat automatic trust.
-- **Missing updates**. Load older rows in ordinary WhatsApp and reopen the panel. If the necessary messages have expired or the session cannot recover, coordinate a new session. Each device must end the old conversation locally. This erases its local chat history and session state. The owner should issue a fresh invitation.
-- **New profile**. Use the toolbar action to download an encrypted identity backup. Store the file and a long, unique passphrase separately. Restore only into an empty profile. Start new sessions and retire the old profile. A lost passphrase or deleted local history cannot be recovered.
+Select **Return to WhatsApp** to minimize the panel. Select **Open secure chat** to return.
 
-## Verify changes
+## Manage a group
 
-```sh
-npm run lint
-npm run check
-npm test
-npx --no-install playwright install chromium --no-shell
-npm run e2e
-npm audit --audit-level=high
-```
+A secure chat supports up to 16 members, including the owner. Select **Members** to see who has access. The owner can approve requests, invite people again, update encryption keys and remove members.
 
-The browser tests use disposable Chromium profiles. Playwright intercepts the WhatsApp URL with [a local fixture](tests/whatsapp.html), allows extension resources and aborts other routed requests. No login is required. Screenshots go to `test-results`. [CI](.github/workflows/ci.yml) runs the checks on Linux. It does not publish the extension.
+**Removing someone from WhatsApp does not remove them from SecureChat.** The owner must remove them under **Members** as well. A removed member may keep earlier messages.
 
-## Code map
+## Back up or restore your identity
 
-| Location | Responsibility |
+Open **Settings** in SecureChat or select the extension in the browser toolbar.
+
+- **Back up:** Choose a unique passphrase of at least 16 characters and select **Download backup**. Store the file and passphrase separately.
+- **Restore:** In a browser profile without a SecureChat identity, choose the `.scbackup` file, enter the passphrase and select **Restore identity**. Refresh WhatsApp Web and start new secure chats.
+
+The backup does not include messages, photos or active chats. SecureChat cannot recover your passphrase.
+
+## Troubleshooting
+
+| Problem | What to do |
 | --- | --- |
-| [src/content](src/content) | WhatsApp selectors, conversation reads, composer writes and frame lifetime |
-| [src/worker.ts](src/worker.ts) | Bind a frame to the isolated content script and open settings |
-| [src/protocol](src/protocol) | MLS, invitations, membership policy, media validation and frame assembly |
-| [src/storage](src/storage) | IndexedDB transactions, local encryption and identity backup |
-| [src/ui](src/ui) | Conversation commands, rendering, photo conversion and settings |
-| [public](public) | MV3 manifest, HTML, styles and visual assets |
-| [scripts/build.mjs](scripts/build.mjs) | Bundle local code, check imports and collect third-party notices |
-| [tests](tests) | Protocol, persistence and Chromium integration tests |
+| SecureChat asks you to reload | On the browser's extensions page, select **Reload** on the SecureChat entry. Refresh WhatsApp Web. Do not uninstall the extension or clear its data. |
+| The chat is missing or shows **Start secure chat** again | Scroll to recent encrypted messages in WhatsApp. Reopen the chat before starting a new one. Some layouts require WhatsApp Web to be set to English. |
+| Setup stays on **Connecting** | Keep the conversation open on both devices. In a group, check for a pending request. In a direct chat, select **Resend request** or **Resend setup** if available. |
+| Delivery is paused or unconfirmed | Check WhatsApp for an outgoing copy. If it is already there, do not resend. Otherwise, leave the encoded draft in place and select **Retry**. Save any unrelated draft before clearing it. |
+| A message or photo is missing | Scroll back in WhatsApp to load earlier messages. A photo may need several parts. Missing or deleted parts can prevent recovery. |
